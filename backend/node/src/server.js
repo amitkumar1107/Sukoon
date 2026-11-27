@@ -18,6 +18,7 @@ import { createRecordingStorage, startRecordingRetention } from './recordings.js
 import { createNeonStorage } from './neon-storage.js';
 
 const pool = createPool();
+pool.on('error', (error) => console.error('Idle PostgreSQL connection failed.', error.code ?? error.name));
 const port = Number(process.env.PORT ?? '8001');
 const host = process.env.HOST ?? '127.0.0.1';
 const callsEnabled = process.env.ENABLE_VOICE_CALLS === 'true';

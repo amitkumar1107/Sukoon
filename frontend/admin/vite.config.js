@@ -1,10 +1,8 @@
 import { defineConfig, loadEnv } from 'vite';
 
 export default defineConfig(({ mode }) => {
-  const { VITE_SUKOON_API_URL: api } = loadEnv(mode, process.cwd(), 'VITE_');
-  if (process.env.VERCEL === '1' && !api) {
-    throw new Error('Set VITE_SUKOON_API_URL to the Render API HTTPS origin.');
-  }
+  const { VITE_SUKOON_API_URL } = loadEnv(mode, process.cwd(), 'VITE_');
+  const api = VITE_SUKOON_API_URL || (process.env.VERCEL === '1' ? 'https://sukoon-6fnt.onrender.com' : '');
   if (api) {
     const origin = new URL(api);
     if (origin.protocol !== 'https:' || origin.origin !== api.replace(/\/$/, '')) {
@@ -13,6 +11,7 @@ export default defineConfig(({ mode }) => {
   }
   return {
     base: api ? '/' : '/console/',
+    define: { __SUKOON_API_URL__: JSON.stringify(api) },
     server: { host: '127.0.0.1', proxy: { '/admin': 'http://127.0.0.1:8001' } },
   };
 });

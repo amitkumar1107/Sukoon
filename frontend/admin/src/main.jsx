@@ -8,7 +8,7 @@ const canSaveColor = (color) => /^#[0-9a-f]{6}$/i.test(color);
 const statusText = (status) => status?.replaceAll('_', ' ') ?? '—';
 const money = (paise) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(paise ?? 0) / 100);
 const date = (value) => value ? new Date(value).toLocaleString('en-IN') : '—';
-const apiOrigin = (import.meta.env.VITE_SUKOON_API_URL ?? '').replace(/\/$/, '');
+const apiOrigin = __SUKOON_API_URL__.replace(/\/$/, '');
 
 async function api(path, token, method = 'GET', data) {
   const response = await fetch(`${apiOrigin}/admin/${path}`, {

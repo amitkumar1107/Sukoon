@@ -108,6 +108,8 @@ For Android release signing, supply `SUKOON_ANDROID_APPLICATION_ID`, `SUKOON_AND
 
 For the free deployment, connect the GitHub repository in Render and use the root `render.yaml` Blueprint. It defines one Docker web service on `main` using the Free plan and the `/health/ready` probe. Run migrations from a secure workstation with the direct Neon connection before deploying a new schema. The Docker container starts the API after the schema is in place. Import the same repository into Vercel with `frontend/admin` as Root Directory. Its `vercel.json` selects Vite and the `dist` output.
 
+The deployed API origin is `https://sukoon-6fnt.onrender.com`. Set this value in Vercel as `VITE_SUKOON_API_URL`. Vercel builds and Flutter use it by default, and local development can override the URL. Verify `/health/ready` before testing login or any database-backed features. If it returns 503, inspect Render logs for the sanitized readiness error code and compare the service's `DATABASE_URL` with the production database connection from Neon.
+
 | Render setting | Variables |
 | --- | --- |
 | PostgreSQL | `DATABASE_URL` for runtime. Keep `DATABASE_URL_UNPOOLED` on the migration workstation. |
@@ -140,10 +142,12 @@ try {
 3. Build one **Android test APK** from `frontend/sukoon_flutter`. Seekers and listeners sign in to the same APK with their respective account roles. After installing the Android SDK and checking it with `flutter doctor`, build against your test API.
 
    ```powershell
-   flutter build apk --debug --dart-define=SUKOON_API_URL=https://your-api.onrender.com
+   flutter build apk --debug --dart-define=SUKOON_API_URL=https://sukoon-6fnt.onrender.com
    ```
 
    The APK is written to `build/app/outputs/flutter-apk/app-debug.apk`. Use fictional accounts and provider test mode when testing. [Flutter Android builds](https://docs.flutter.dev/deployment/android)
+
+For physical-device verification, install the debug APK on two Android phones. Sign in as a fictional seeker and listener, verify listener availability and a sufficient test wallet balance, then put one device on Wi-Fi and one on cellular. With TURN verified and voice enabled, confirm both devices hear each other. First leave one recording checkbox unchecked and verify the recording indicator stays off and no audio is uploaded. Next opt in from both devices, verify both recording indicators, and end the call to stop capture. Wait for the upload to finish. In the admin dashboard, verify that the designated Super Admin can play both tracks and that an ordinary admin cannot. Check the access log and expiry date.
 
 Both participants must opt in for recording to start. On supported clients each device captures its own microphone after the call connects and the UI shows a recording indicator. The app uploads each side as a separate track when the call ends. Super Admins with `can_manage_recordings` can play, download and delete consented tracks from **Recordings** regardless of report status. Use `SUKOON_ADMIN_CAN_MANAGE_RECORDINGS=true` only when bootstrapping a designated Super Admin. Existing report-playback grants retain their original scope. The API logs access and deletion and removes expired audio after 90 days when the backend is running.
 

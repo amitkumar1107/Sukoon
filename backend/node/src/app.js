@@ -52,7 +52,10 @@ export function createApp({ saveDraft, signupFlow, accounts, kyc, admin, wallet,
   app.get('/health/live', noStore, (_request, response) => response.json({ status: 'ok' }));
   if (readiness) app.get('/health/ready', noStore, async (_request, response) => {
     try { await readiness(); response.json({ status: 'ready' }); }
-    catch { response.status(503).json({ status: 'unavailable' }); }
+    catch (error) {
+      console.error('Readiness check failed.', error.code ?? error.name);
+      response.status(503).json({ status: 'unavailable' });
+    }
   });
 
   app.use((error, request, response, _next) => {

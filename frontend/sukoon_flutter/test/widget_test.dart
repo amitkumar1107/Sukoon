@@ -12,7 +12,7 @@ import 'package:sukoon_flutter/sukoon_app.dart';
 
 void main() {
   testWidgets('Sukoon welcome screen loads with the prototype onboarding flow', (WidgetTester tester) async {
-    await tester.pumpWidget(const SukoonApp());
+    await tester.pumpWidget(const SukoonApp(apiUrl: ''));
 
     expect(find.text('Talk. Listen.\nFeel Heard.'), findsOneWidget);
     expect(find.text('Sign up'), findsOneWidget);

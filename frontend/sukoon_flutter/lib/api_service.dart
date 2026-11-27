@@ -2,17 +2,10 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class ApiService {
-  static const List<String> _baseUrls = [
-    String.fromEnvironment('API_BASE_URL', defaultValue: 'http://127.0.0.1:8000/api'),
-    'http://10.0.2.2:8000/api',
-  ];
+  static const _baseUrl = String.fromEnvironment('API_BASE_URL');
 
   static Iterable<Uri> _uris(String path) sync* {
-    final seen = <String>{};
-    for (final baseUrl in _baseUrls) {
-      final url = '$baseUrl$path';
-      if (seen.add(url)) yield Uri.parse(url);
-    }
+    if (_baseUrl.isNotEmpty) yield Uri.parse('$_baseUrl$path');
   }
 
   static Future<Map<String, dynamic>> registerUser({

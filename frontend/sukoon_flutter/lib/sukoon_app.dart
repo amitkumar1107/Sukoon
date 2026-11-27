@@ -25,17 +25,22 @@ const kInfo = Color(0xFF3B7FD9);
 const kBusy = Color(0xFFB85C9E);
 
 class SukoonApp extends StatefulWidget {
-  const SukoonApp({super.key});
+  const SukoonApp({super.key, this.apiUrl = prdApiUrl});
 
-  static const prdApiUrl = String.fromEnvironment('SUKOON_API_URL');
+  final String apiUrl;
+
+  static const prdApiUrl = String.fromEnvironment(
+    'SUKOON_API_URL',
+    defaultValue: 'https://sukoon-6fnt.onrender.com',
+  );
 
   @override
   State<SukoonApp> createState() => _SukoonAppState();
 }
 
 class _SukoonAppState extends State<SukoonApp> {
-  static const prdApiUrl = SukoonApp.prdApiUrl;
-  Color _accent = prdApiUrl.isEmpty ? kPrimary : const Color(0xFF2D6A63);
+  String get prdApiUrl => widget.apiUrl;
+  late Color _accent = prdApiUrl.isEmpty ? kPrimary : const Color(0xFF2D6A63);
   Timer? _appearanceTimer;
   bool _fetching = false;
 
@@ -52,7 +57,7 @@ class _SukoonAppState extends State<SukoonApp> {
     if (_fetching) return;
     _fetching = true;
     try {
-      final settings = await const PrdAuthApi(prdApiUrl).request('GET', '/platform/appearance');
+      final settings = await PrdAuthApi(prdApiUrl).request('GET', '/platform/appearance');
       final color = settings['accentColor'];
       if (color is String && RegExp(r'^#[0-9A-Fa-f]{6}$').hasMatch(color)) {
         final next = Color(0xFF000000 | int.parse(color.substring(1), radix: 16));
@@ -72,11 +77,11 @@ class _SukoonAppState extends State<SukoonApp> {
   @override
   Widget build(BuildContext context) {
     final onAccent = _accent.computeLuminance() > .179 ? Colors.black : Colors.white;
-    const apiMode = prdApiUrl != '';
-    const background = apiMode ? Color(0xFFF5F6F4) : kBg;
-    const text = apiMode ? Color(0xFF1B2422) : kText;
-    const secondary = apiMode ? Color(0xFF5C6B67) : kSecondary;
-    const border = apiMode ? Color(0xFFE4E8E5) : kBorder;
+    final apiMode = prdApiUrl != '';
+    final background = apiMode ? const Color(0xFFF5F6F4) : kBg;
+    final text = apiMode ? const Color(0xFF1B2422) : kText;
+    final secondary = apiMode ? const Color(0xFF5C6B67) : kSecondary;
+    final border = apiMode ? const Color(0xFFE4E8E5) : kBorder;
     return MaterialApp(
       title: 'Sukoon',
       debugShowCheckedModeBanner: false,
@@ -96,7 +101,7 @@ class _SukoonAppState extends State<SukoonApp> {
           margin: const EdgeInsets.symmetric(vertical: 4),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
-            side: const BorderSide(color: border),
+            side: BorderSide(color: border),
           ),
         ) : null,
         navigationBarTheme: apiMode ? NavigationBarThemeData(
@@ -104,7 +109,7 @@ class _SukoonAppState extends State<SukoonApp> {
           indicatorColor: _accent.withAlpha(34),
           elevation: 0,
         ) : null,
-        appBarTheme: const AppBarTheme(
+        appBarTheme: AppBarTheme(
           elevation: 0,
           backgroundColor: background,
           foregroundColor: text,
@@ -119,10 +124,10 @@ class _SukoonAppState extends State<SukoonApp> {
           filled: true,
           fillColor: Colors.white,
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: border, width: 1.4)),
-          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: const BorderSide(color: border, width: 1.4)),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: border, width: 1.4)),
+          enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: border, width: 1.4)),
           focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: _accent, width: 1.6)),
-          labelStyle: const TextStyle(color: secondary, fontWeight: FontWeight.w600),
+          labelStyle: TextStyle(color: secondary, fontWeight: FontWeight.w600),
         ),
         elevatedButtonTheme: ElevatedButtonThemeData(
           style: ElevatedButton.styleFrom(
@@ -146,7 +151,7 @@ class _SukoonAppState extends State<SukoonApp> {
       ),
       home: prdApiUrl.isEmpty
           ? const WelcomePage()
-          : const PrdAuthPage(api: PrdAuthApi(prdApiUrl)),
+          : PrdAuthPage(api: PrdAuthApi(prdApiUrl)),
     );
   }
 }
