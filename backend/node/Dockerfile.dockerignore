@@ -1,0 +1,15 @@
+**
+!backend/
+!backend/node/
+!backend/node/package*.json
+!backend/node/src/
+!backend/node/src/**
+!backend/node/migrations/
+!backend/node/migrations/**
+!frontend/
+!frontend/admin/
+!frontend/admin/package*.json
+!frontend/admin/index.html
+!frontend/admin/vite.config.js
+!frontend/admin/src/
+!frontend/admin/src/**

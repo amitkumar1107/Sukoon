@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix frontend/admin run build",
+    "start": "node --env-file-if-exists=.env --env-file-if-exists=.env.local backend/node/src/server.js",
+    "migrate": "node --env-file-if-exists=.env --env-file-if-exists=.env.local backend/node/src/migrate.js"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.8",
+    "@neon/env": "^2.1.11"
+  }
+}

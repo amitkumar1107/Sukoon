@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: sukoon-api
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./backend/node/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health/ready
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: AWS_ENDPOINT_URL_S3
+        sync: false
+      - key: AWS_REGION
+        sync: false
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: KYC_BUCKET
+        value: uploads
+      - key: RECORDINGS_BUCKET
+        value: callrecording
+      - key: KYC_BANK_ENCRYPTION_KEY
+        sync: false
+      - key: ADMIN_WEB_ORIGINS
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: ENABLE_VOICE_CALLS
+        value: "false"

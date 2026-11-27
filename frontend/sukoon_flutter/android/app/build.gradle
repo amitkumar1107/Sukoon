@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application'
+    id 'kotlin-android'
+    id 'dev.flutter.flutter-gradle-plugin'
+}
+
+def releaseKeystore = System.getenv('SUKOON_ANDROID_KEYSTORE')
+def releaseStorePassword = System.getenv('SUKOON_ANDROID_STORE_PASSWORD')
+def releaseAlias = System.getenv('SUKOON_ANDROID_KEY_ALIAS')
+def releaseKeyPassword = System.getenv('SUKOON_ANDROID_KEY_PASSWORD')
+def releaseSigningConfigured = [releaseKeystore, releaseStorePassword, releaseAlias, releaseKeyPassword].every { it }
+
+android {
+    namespace 'com.example.sukoon_flutter'
+    compileSdkVersion flutter.compileSdkVersion
+
+    defaultConfig {
+        applicationId(System.getenv('SUKOON_ANDROID_APPLICATION_ID') ?: 'com.example.sukoon_flutter')
+        minSdkVersion flutter.minSdkVersion
+        targetSdkVersion flutter.targetSdkVersion
+        versionCode 1
+        versionName '1.0'
+    }
+
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword releaseStorePassword
+                keyAlias releaseAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig releaseSigningConfigured ? signingConfigs.release : null
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+flutter {
+    source '../..'
+}
