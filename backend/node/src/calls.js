@@ -83,6 +83,13 @@ async function endCall(db, call, status, reason, now, elapsedLimit = Infinity) {
     duration_seconds = $4, gross_paise = $5, commission_paise = $6 WHERE id = $1`,
   [call.id, status, reason, duration, gross.toString(), commission.toString()]);
   await db.query('DELETE FROM voice_signals WHERE call_id = $1', [call.id]);
+  if (call.connected_at) {
+    await db.query(`INSERT INTO account_notifications (account_id, kind, message)
+      VALUES ($1, 'call', $3), ($2, 'call', 'Your call has ended. View your call history for details.')`,
+    [call.seeker_id, call.listener_id, reason === 'wallet_limit'
+      ? 'Your call ended because the wallet balance was exhausted.'
+      : 'Your call has ended. View your call history for details.']);
+  }
 }
 
 async function expireCall(db, call, now) {
@@ -239,9 +246,13 @@ export function createCalls({ pool, ice = { stunUrls: [], turnUrls: [] }, record
         if (action === 'decline') await endCall(db, call, 'declined', 'declined', now);
         else if (request.account.status !== 'active' || BigInt(call.balance_paise) < BigInt(minimumBalance(call))) {
           await endCall(db, call, 'failed', 'unavailable', now);
-        } else await db.query(`UPDATE voice_calls SET status = 'accepted', accepted_at = now(),
-          listener_recording_consent_at = CASE WHEN seeker_recording_consent_at IS NOT NULL AND $2::boolean THEN now() END
-          WHERE id = $1`, [call.id, Boolean(recordingStorage?.write) && request.body?.recordingConsent === true]);
+        } else {
+          await db.query(`UPDATE voice_calls SET status = 'accepted', accepted_at = now(),
+            listener_recording_consent_at = CASE WHEN seeker_recording_consent_at IS NOT NULL AND $2::boolean THEN now() END
+            WHERE id = $1`, [call.id, Boolean(recordingStorage?.write) && request.body?.recordingConsent === true]);
+          await db.query(`INSERT INTO account_notifications (account_id, kind, message)
+            VALUES ($1, 'call', 'A listener accepted your call.')`, [call.seeker_id]);
+        }
       } else if (action === 'stop_recording') {
         if (call.status !== 'connected' || !call.seeker_recording_consent_at || !call.listener_recording_consent_at) {
           throw new RequestError(409, 'RECORDING_UNAVAILABLE', 'This call has no active recording consent.');

@@ -4,7 +4,7 @@
 
 The current PRD uses Flutter for seekers and listeners, Express and PostgreSQL for the API, and a separate web app for reviewers. The Express server lives under `backend/node` and the Flutter client selects it with `SUKOON_API_URL`. See the [workspace README](../README.md) for setup.
 
-- Account APIs use Supabase SMS to prove phone ownership, then issue separate Sukoon sessions for seeker, listener, and admin accounts.
+- Account APIs validate age and signup details on the server, use Supabase SMS to prove phone ownership in normal operation, and issue separate Sukoon sessions for seekers, listeners, and admins. Explicit SMS-free testing accounts sign in with email and password.
 - Listener verification uses signed private document uploads, encrypted bank details, independent document and bank decisions, and an append-only review log.
 - Seeker wallet top-ups use a Razorpay order and a signed checkout result or captured-payment webhook. PostgreSQL records each credit once in the wallet ledger.
 - Seeker and listener dashboards use the authenticated platform API. The React admin console uses the separate reviewer session and writes audited appearance settings. Flutter refreshes the application accent from the public appearance endpoint.
@@ -16,20 +16,27 @@ The current PRD uses Flutter for seekers and listeners, Express and PostgreSQL f
 
 The [Sukoon HTML prototype](/C:/Users/Amita/Downloads/sukoon-ui-ux-prototype.html) defines the expected screens and interactions. Each flow needs working data, navigation, and the states shown in the reference before release.
 
-| Prototype area | Verification and remaining work |
+| Prototype screens | Implementation status |
 | --- | --- |
-| Design system | Compare the teal palette, typography, buttons, input and OTP states, badges, cards, phone and desktop navigation, confirmations, and loading, empty, and error screens against the reference. The admin colour setting changes the application accent. |
-| Welcome and signup | Exercise role selection, seeker details, listener profile and pricing, OTP, password setup, success, login, and commission agreement. Real SMS delivery and provider error states need staging checks. |
-| Listener verification | Exercise document and bank submission, preview, approval, rejection, resubmission, pending status, and the offline gate. Verify private storage and access in staging. |
-| Seeker home, discovery, and profile | Exercise search, language, gender, price, availability, sorting, empty results, listener profiles, ratings, reviews, and blocked profiles. The remaining profile, help, and account settings need parity checks. |
-| Wallet and payment | Exercise presets, custom amount, payment methods, confirmation, success, failure, retry, pending settlement, and empty history. Verify hosted checkout, webhooks, refunds, and ledger reconciliation with test-mode payments. |
-| Voice and history | Exercise permission denial, low balance, call confirmation, incoming accept and decline, mute, audio output, wallet cutoff, end and earnings, history filters, details, ratings, reports, and blocking. Calls need cross-network TURN and physical-device testing. |
-| Listener dashboard and payments | Exercise pending, online, and offline states, recent calls, profile pricing, earnings, withdrawal requests, approval or rejection, reference entry, and payout status. Automated bank payouts and signed provider webhook reconciliation are pending. |
-| Notifications and safety | Exercise notification read state, moderation messages, ratings, verification, payments, and the editable Safety & Community Guidelines. Push delivery is pending. |
-| Recordings | Both participants opt in, supported clients capture individual microphone tracks, and Super Admins can play, download or delete consented audio independently of reports. Verify the indicator, upload, audits, 90-day expiry and Android device behavior. Older records retain their report-based access. |
-| Admin operations and settings | Exercise searchable user and listener directories, account history tabs, account status changes, KYC decisions, live and historical calls, emergency force-end, withdrawal decisions, commissions, call billing, reports, review moderation, and daily analytics. Directory date and spend filters, CSV export, payment refunds, and other settings still need parity work. |
+| Design-system specimens | Reference-only screens. The application uses the teal palette, editable admin accent, Material controls on mobile, and browser-native table and form semantics on desktop. Native controls and browser tables differ visually from the HTML specimens. |
+| Welcome, role selection, seeker/listener personal information, listener profile, OTP, password and commission, seeker success, login | Implemented in the API-backed auth flow. Widget coverage exercises welcome, role selection, signup validation, direct test signup and login/logout. Supabase SMS delivery and timeout behaviour require provider staging verification. |
+| Seeker home, discovery, empty results, listener profile | Implemented with authenticated search/filter/sort results, call availability, blocked-listener exclusion and reviews. Call availability updates from the server. |
+| Seeker wallet, empty wallet, add money, payment methods, success and failure | Implemented with server-side checkout confirmation, webhook credit, pending status and paginated wallet ledger. Test-mode hosted checkout and actual provider webhooks require staging verification. |
+| Call confirmation, insufficient balance, microphone denial, incoming, active, low balance, wallet cutoff, completed earnings, consent | Implemented as call screens and contextual states. The server settles funded usage. Verify audio routing, microphone permission changes, reconnection, upload, and TURN on physical devices across networks. |
+| Call history for both roles, details, rate/review and report/block | Implemented as role-aware history and detail flows. Backend checks participant ownership and writes moderation audit records. |
+| Seeker and listener profiles, safety and guidelines | Implemented for real account information, name changes, listener pricing and verification, guidelines and logout. Privacy, terms and help entries need approved content and support destinations. |
+| Notifications | In-app delivery and read state for both roles, including payment, review, moderation, verification, payout, call acceptance and call end. Remote push tokens and background delivery are pending. |
+| Listener KYC and review status | Implemented with separate identity/bank submission, private preview, review, rejection and resubmission. Private provider storage needs staging verification during release qualification. |
+| Listener dashboard online/offline/pending, payments, withdrawal and submitted state | Implemented with verification gates, calculated earnings, hold/release, status history and audited manual bank settlement. Automated bank payout and provider webhook reconciliation are pending. |
+| Admin dashboard, users/listeners, account detail, KYC queue and viewer | Implemented with authenticated KPIs, account details, status actions, paginated directories, date filters, seeker spend filter, audited CSV and separate KYC decisions. |
+| Admin active and historical calls, reports, report detail, review moderation | Calls, reports and reviews support server-side search, status filters where applicable, and pagination. Call history amounts come from the settlement record. Emergency force-end, reasoned report actions and review visibility changes are audited. |
+| Admin payments and withdrawals | Payments has provider references, search, status filters, paging, totals and permission-gated reconciliation of processed full Razorpay refunds. A provider status must be verified before the audited ledger debit. Withdrawal approval, rejection and manual settlement use the existing audit trail. Live refund and payout provider checks are pending. |
+| Admin recordings | Implemented for both consented audio tracks, synchronized playback, download and deletion with designated permission, audit, and 90-day retention. Legacy recording access remains scoped to reports. Same-device and cross-network verification is required for release. |
+| Admin commission and platform settings | Audited commission, appearance, call billing, withdrawal policy and editable safety guidelines are implemented. Other reference settings tabs need approved behaviour and content; prototype demonstration actions are excluded. |
 
 Release verification also requires signed Android and iOS builds, real staging providers, two-network voice tests, and testing the prototype’s error states end to end.
+
+Browser comparisons covered the API-backed welcome screen at 351 × 770 and the admin payments screen at 1280 × 820. At 640 px, the admin pages keep wide tables and navigation inside their own scroll areas. The welcome page uses scrollable Material controls and consent-specific copy. The admin uses actual payment totals and an empty state for an empty ledger. The preview had a saved custom accent. The default deployment accent is teal.
 
 ## Django prototype
 

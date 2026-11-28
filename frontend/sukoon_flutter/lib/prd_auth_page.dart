@@ -310,7 +310,7 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
         _codeSent = false;
         _retryAt = null;
         _otp.clear();
-        setState(() => _show(_listener ? _Step.profile : _postDetailsStep));
+        setState(() => _show(_listener ? _Step.profile : _Step.otp));
         if (_listener) {
           try {
             final policy =
@@ -335,11 +335,9 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
           'pricePerMinute': int.tryParse(_price.text.trim()),
         });
         if (!mounted) return;
-        setState(() => _show(_postDetailsStep));
+        setState(() => _show(_Step.otp));
         if (_phoneOtpRequired) await _sendCode();
       });
-
-  _Step get _postDetailsStep => _phoneOtpRequired ? _Step.otp : _Step.password;
 
   int get _wait =>
       (_retryAt?.difference(DateTime.now()).inMilliseconds ?? 0)
@@ -512,8 +510,7 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
         _Step.personal => _Step.role,
         _Step.profile => _Step.personal,
         _Step.otp => _listener ? _Step.profile : _Step.personal,
-        _Step.password when _phoneOtpRequired => _Step.otp,
-        _Step.password => _listener ? _Step.profile : _Step.personal,
+        _Step.password => _Step.otp,
         _Step.commission => _Step.password,
         _ => null,
       };
@@ -538,7 +535,9 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
       _Step.role => 'Get started',
       _Step.personal => 'Personal information',
       _Step.profile => 'Listener profile',
-      _Step.otp => 'Verify your phone',
+      _Step.otp => _phoneOtpRequired
+          ? 'Verify your phone'
+          : 'Phone verification (optional)',
       _Step.password => 'Set your password',
       _Step.commission => 'Commission agreement',
       _Step.login => 'Log in',
@@ -594,89 +593,113 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 460),
                     child: SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 24, 20, 16),
+                      padding: EdgeInsets.fromLTRB(
+                          20, 24, 20, viewport.maxHeight >= 720 ? 52 : 16),
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
-                            minHeight: (viewport.maxHeight - 40)
+                            minHeight: (viewport.maxHeight -
+                                    (viewport.maxHeight >= 720 ? 76 : 40))
                                 .clamp(0.0, double.infinity)),
-                        child: IntrinsicHeight(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(
-                                child: Center(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Container(
-                                        width: 96,
-                                        height: 96,
-                                        decoration: BoxDecoration(
-                                          borderRadius:
-                                              BorderRadius.circular(28),
-                                          gradient: LinearGradient(
-                                            begin: Alignment.topLeft,
-                                            end: Alignment.bottomRight,
-                                            colors: [
-                                              colors.primary,
-                                              Color.lerp(colors.primary,
-                                                  Colors.black, .32)!,
-                                            ],
-                                          ),
-                                        ),
-                                        child: const Icon(
-                                            Icons.headset_mic_outlined,
-                                            color: Colors.white,
-                                            size: 44),
-                                      ),
-                                      const SizedBox(height: 28),
-                                      Text('Talk. Listen.\nFeel Heard.',
-                                          textAlign: TextAlign.center,
-                                          style: theme.textTheme.headlineLarge
-                                              ?.copyWith(
-                                                  fontWeight: FontWeight.w700)),
-                                      const SizedBox(height: 12),
-                                      ConstrainedBox(
-                                        constraints:
-                                            const BoxConstraints(maxWidth: 270),
-                                        child: const Text(
-                                          'Connect with a caring, verified listener whenever you need someone in your corner.',
-                                          textAlign: TextAlign.center,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Padding(
+                              padding: EdgeInsets.only(
+                                  top: viewport.maxHeight >= 720 ? 104 : 20),
+                              child: Center(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 96,
+                                      height: 96,
+                                      decoration: BoxDecoration(
+                                        borderRadius: BorderRadius.circular(28),
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            colors.primary,
+                                            Color.lerp(colors.primary,
+                                                Colors.black, .32)!,
+                                          ],
                                         ),
                                       ),
-                                      const SizedBox(height: 16),
-                                      const Chip(
-                                        avatar: Icon(
-                                            Icons.verified_user_outlined,
-                                            size: 16),
-                                        label: Text('Verified listeners'),
+                                      child: const Icon(
+                                          Icons.headset_mic_outlined,
+                                          color: Colors.white,
+                                          size: 44),
+                                    ),
+                                    const SizedBox(height: 28),
+                                    Text('Talk. Listen.\nFeel Heard.',
+                                        textAlign: TextAlign.center,
+                                        style: theme.textTheme.headlineLarge
+                                            ?.copyWith(
+                                                fontSize: 26,
+                                                height: 1.2,
+                                                fontWeight: FontWeight.w700)),
+                                    const SizedBox(height: 12),
+                                    ConstrainedBox(
+                                      constraints:
+                                          const BoxConstraints(maxWidth: 270),
+                                      child: const Text(
+                                        'Connect with a caring, verified listener whenever you need someone in your corner.',
+                                        textAlign: TextAlign.center,
                                       ),
-                                      const SizedBox(height: 20),
-                                    ],
+                                    ),
+                                    const SizedBox(height: 16),
+                                    const Wrap(
+                                      alignment: WrapAlignment.center,
+                                      spacing: 8,
+                                      runSpacing: 4,
+                                      children: [
+                                        Chip(
+                                          avatar: Icon(
+                                              Icons.verified_user_outlined,
+                                              size: 15),
+                                          label: Text('Verified listeners'),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        Chip(
+                                          avatar: Icon(Icons.lock_outline,
+                                              size: 15),
+                                          label: Text('Recording by consent'),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 20),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_error case final message?)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: Text(message,
+                                        style: TextStyle(color: colors.error)),
                                   ),
+                                _primary('Sign up',
+                                    () => setState(() => _show(_Step.role))),
+                                const SizedBox(height: 8),
+                                OutlinedButton(
+                                  onPressed: () =>
+                                      setState(() => _show(_Step.login)),
+                                  child: const Text('Log in'),
                                 ),
-                              ),
-                              if (_error case final message?)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 12),
-                                  child: Text(message,
-                                      style: TextStyle(color: colors.error)),
-                                ),
-                              _primary('Sign up',
-                                  () => setState(() => _show(_Step.role))),
-                              const SizedBox(height: 8),
-                              OutlinedButton(
-                                onPressed: () =>
-                                    setState(() => _show(_Step.login)),
-                                child: const Text('Log in'),
-                              ),
-                              const SizedBox(height: 12),
-                              Text(
-                                  'Peer listening does not replace professional care.',
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.bodySmall),
-                            ],
-                          ),
+                                const SizedBox(height: 12),
+                                Text(
+                                    'Peer listening does not replace professional care.',
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.bodySmall),
+                              ],
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -802,6 +825,12 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
             _field(_price, 'Price per minute',
                 key: 'pricePerMinute', type: TextInputType.number, prefix: '₹'),
             _primary('Continue', _saveProfile),
+          ],
+        _Step.otp when !_phoneOtpRequired => [
+            const Text(
+                'You can skip SMS verification and use your email to log in.'),
+            const SizedBox(height: 16),
+            _primary('Skip', () => setState(() => _show(_Step.password))),
           ],
         _Step.otp => [
             Text(_codeSent

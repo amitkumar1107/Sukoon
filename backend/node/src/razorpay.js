@@ -37,6 +37,7 @@ export function createRazorpay({ keyId, secret, webhookSecret }) {
       }
     },
     payment: (id) => call(`payments/${encodeURIComponent(id)}`),
+    refund: (paymentId, refundId) => call(`payments/${encodeURIComponent(paymentId)}/refunds/${encodeURIComponent(refundId)}`),
     verifyCheckout: (order, id, signature) => validSignature(secret, `${order}|${id}`, signature),
     verifyWebhook: (body, signature) => validSignature(webhookSecret, body, signature),
   };

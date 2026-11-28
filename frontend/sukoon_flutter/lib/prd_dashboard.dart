@@ -846,8 +846,11 @@ class _PrdDashboardState extends State<PrdDashboard> {
             token: widget.token,
             open: (kind) {
               if (kind == 'verification') unawaited(_openKyc());
-              if (kind == 'payment') _switch(3);
+              if (kind == 'payment' && !_listener) _switch(3);
               if (kind == 'withdrawal' && _listener) _switch(2);
+              if (kind == 'call' || kind == 'review') {
+                _switch(_listener ? 1 : 2);
+              }
             })));
   }
 
@@ -902,6 +905,17 @@ class _PrdDashboardState extends State<PrdDashboard> {
               title: const Text('Personal information'),
               trailing: const Icon(Icons.chevron_right),
               onTap: _editName),
+          if (!_listener)
+            ListTile(
+                leading: const Icon(Icons.account_balance_wallet_outlined),
+                title: const Text('Wallet'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => _switch(3)),
+          ListTile(
+              leading: const Icon(Icons.history),
+              title: const Text('Call history'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _switch(_listener ? 1 : 2)),
           if (_listener)
             ListTile(
                 leading: const Icon(Icons.verified_user_outlined),
@@ -1068,21 +1082,55 @@ class _Notifications extends StatefulWidget {
 }
 
 class _NotificationsState extends State<_Notifications> {
-  late Future<Map<String, dynamic>> _items =
+  late Future<Map<String, dynamic>> _items = _load();
+  bool _opening = false;
+
+  Future<Map<String, dynamic>> _load() =>
       widget.api.request('GET', '/platform/notifications', token: widget.token);
 
-  Future<void> _open(Map<String, dynamic> item) async {
+  Future<void> _refresh() async {
+    final request = _load();
+    setState(() => _items = request);
     try {
-      await widget.api.request('PATCH', '/platform/notifications/${item['id']}',
-          token: widget.token);
+      await request;
+    } on AuthApiError {
+      // FutureBuilder displays the error and retry action.
+    }
+  }
+
+  IconData _icon(String kind) => switch (kind) {
+        'call' => Icons.phone_outlined,
+        'payment' => Icons.account_balance_wallet_outlined,
+        'verification' => Icons.verified_user_outlined,
+        'withdrawal' => Icons.account_balance_outlined,
+        'review' => Icons.star_outline,
+        'moderation' => Icons.shield_outlined,
+        _ => Icons.notifications_outlined,
+      };
+
+  Future<void> _open(Map<String, dynamic> item) async {
+    final kind = '${item['kind']}';
+    setState(() => _opening = true);
+    try {
+      if (item['read'] != true) {
+        await widget.api.request(
+            'PATCH', '/platform/notifications/${item['id']}',
+            token: widget.token);
+      }
       if (!mounted) return;
+      if (kind == 'moderation') {
+        await _refresh();
+        return;
+      }
       Navigator.pop(context);
-      widget.open('${item['kind']}');
+      widget.open(kind);
     } on AuthApiError catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(error.message)));
       }
+    } finally {
+      if (mounted) setState(() => _opening = false);
     }
   }
 
@@ -1097,26 +1145,40 @@ class _NotificationsState extends State<_Notifications> {
           }
           if (snapshot.hasError) {
             return Center(
-                child: TextButton(
-                    onPressed: () => setState(() => _items = widget.api.request(
-                        'GET', '/platform/notifications',
-                        token: widget.token)),
-                    child: const Text('Retry')));
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('Notifications could not be loaded.'),
+              TextButton(onPressed: _refresh, child: const Text('Retry')),
+            ]));
           }
           final items = (snapshot.data?['notifications'] as List? ?? [])
               .cast<Map<String, dynamic>>();
-          if (items.isEmpty) {
-            return const Center(child: Text('No notifications yet'));
-          }
-          return ListView(children: [
-            for (final item in items)
-              ListTile(
-                  leading: Icon(item['read'] == true
-                      ? Icons.notifications_none
-                      : Icons.notifications_active_outlined),
-                  title: Text('${item['message']}'),
-                  onTap: () => _open(item))
-          ]);
+          final localizations = MaterialLocalizations.of(context);
+          return RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (items.isEmpty)
+                  const Center(child: Text('No notifications yet')),
+                for (final item in items)
+                  Card(
+                    child: ListTile(
+                      leading:
+                          CircleAvatar(child: Icon(_icon('${item['kind']}'))),
+                      title: Text('${item['message']}'),
+                      subtitle: Text([
+                        if (item['read'] != true) 'Unread',
+                        if (DateTime.tryParse('${item['createdAt']}')
+                            case final date?)
+                          localizations.formatShortDate(date.toLocal()),
+                      ].join(' · ')),
+                      onTap: _opening ? null : () => _open(item),
+                    ),
+                  ),
+              ],
+            ),
+          );
         },
       ));
 }

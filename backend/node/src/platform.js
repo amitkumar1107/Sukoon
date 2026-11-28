@@ -189,25 +189,29 @@ export function addAdminPlatformRoutes(router, pool) {
     response.json({ points: rows });
   });
   addAdminDirectoryRoute(router, pool);
-  router.get('/payments', async (_request, response) => {
-    const { rows } = await pool.query(`SELECT t.id, a.full_name AS "fullName", t.amount_paise AS "amountPaise", t.method,
-      t.created_at AS "createdAt", t.credited_at IS NOT NULL AS credited
-      FROM wallet_topups t JOIN accounts a ON a.id = t.account_id ORDER BY t.created_at DESC, t.id LIMIT 100`);
-    response.json({ payments: rows });
-  });
   router.get('/calls', async (request, response) => {
-    const { view = 'all' } = request.query;
+    const { view = 'all', q = '', status = '', page: rawPage = '1' } = request.query;
     if (!['all', 'active', 'history'].includes(view)) {
       throw new RequestError(400, 'INVALID_CALL_VIEW', 'Choose active calls or call history.');
     }
+    if (typeof q !== 'string' || q.length > 100 ||
+        !['', 'completed', 'declined', 'missed', 'cancelled', 'failed'].includes(status) ||
+        typeof rawPage !== 'string' || !/^[1-9]\d{0,4}$/.test(rawPage)) {
+      throw new RequestError(400, 'INVALID_CALL_FILTER', 'Check the call status, search, and page.');
+    }
+    const page = Number(rawPage);
     const { rows } = await pool.query(`SELECT c.id, s.full_name AS seeker, l.full_name AS listener, c.status,
       c.created_at AS "startedAt", c.ended_at IS NULL AS active, c.rate_paise AS "ratePaise",
       CASE WHEN c.connected_at IS NOT NULL AND c.ended_at IS NULL THEN floor(extract(epoch FROM now()-c.connected_at))::int ELSE c.duration_seconds END AS "durationSeconds",
-      c.gross_paise AS "grossPaise"
+      c.gross_paise AS "grossPaise", c.commission_paise AS "commissionPaise",
+      (c.gross_paise-c.commission_paise) AS "listenerPaise"
       FROM voice_calls c JOIN accounts s ON s.id = c.seeker_id JOIN accounts l ON l.id = c.listener_id
-      WHERE $1='all' OR (c.ended_at IS NULL)=($1='active')
-      ORDER BY (c.ended_at IS NULL) DESC, c.created_at DESC, c.id LIMIT 100`, [view]);
-    response.json({ calls: rows });
+      WHERE ($1='all' OR (c.ended_at IS NULL)=($1='active'))
+        AND ($2='' OR strpos(lower(s.full_name),lower($2))>0 OR strpos(lower(l.full_name),lower($2))>0 OR strpos(c.id::text,lower($2))>0)
+        AND ($3='' OR c.status=$3)
+      ORDER BY (c.ended_at IS NULL) DESC, c.created_at DESC, c.id LIMIT 26 OFFSET $4`,
+    [view, q.trim(), status, (page - 1) * 25]);
+    response.json({ calls: rows.slice(0, 25), page, hasMore: rows.length > 25 });
   });
   router.get('/commission', async (request, response) => {
     const search = String(request.query.search ?? '').trim().slice(0, 100);

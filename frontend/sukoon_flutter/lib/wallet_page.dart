@@ -346,6 +346,7 @@ class _WalletPageState extends State<WalletPage> {
                           ListTile(
                             title: Text(switch (item['kind']) {
                               'topup' => 'Wallet top-up',
+                              'admin_credit' => 'Admin credit',
                               'call_charge' => 'Call charge',
                               _ => 'Refund'
                             }),

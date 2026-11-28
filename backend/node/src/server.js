@@ -47,24 +47,33 @@ const recordingStorage = neonStorage
   : process.env.RECORDINGS_BUCKET ? createRecordingStorage({
     url: process.env.SUPABASE_URL, secretKey: process.env.SUPABASE_SECRET_KEY, bucket: process.env.RECORDINGS_BUCKET,
   }) : undefined;
+const gateway = createRazorpay({
+  keyId: process.env.RAZORPAY_KEY_ID,
+  secret: process.env.RAZORPAY_KEY_SECRET,
+  webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET,
+});
 const app = createApp({
   saveDraft: (role, profile) => createSignupDraft(pool, role, profile),
   phoneOtpRequired,
   signupFlow: createSignupFlow({ pool, otp, phoneOtpRequired, priceCeiling }),
   accounts: createAccounts({ pool, phoneOtpRequired }),
   kyc: createKyc({ pool, storage, key: bankKey }),
-  admin: createAdminKyc({ pool, storage, key: bankKey, priceCeiling, recordingStorage }),
+  admin: createAdminKyc({ pool, storage, key: bankKey, priceCeiling, recordingStorage, gateway }),
   adminOrigins,
   platform: createPlatform(pool, priceCeiling),
   calls: callsEnabled ? createCalls({ pool, ice, recordingStorage }) : undefined,
   safety: createSafety(pool),
   withdrawals: createWithdrawals(pool),
-  readiness: async () => { await pool.query('SELECT commission_rules.changed_by, voice_calls.billing_interval_seconds, voice_calls.recording_stopped_at, admin_accounts.can_manage_recordings, call_recording_tracks.start_offset_ms FROM commission_rules, platform_appearance, voice_calls, safety_reports, call_admin_actions, listener_withdrawals, withdrawal_policy, withdrawal_audit, withdrawal_policy_audit, call_billing_policy, call_billing_policy_audit, community_guidelines, admin_account_actions, admin_accounts, call_recordings, recording_access_log, admin_directory_exports, call_recording_tracks, call_recording_track_audit WHERE false'); },
-  wallet: createWallet({ pool, gateway: createRazorpay({
-    keyId: process.env.RAZORPAY_KEY_ID,
-    secret: process.env.RAZORPAY_KEY_SECRET,
-    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET,
-  }) }),
+  readiness: async () => { await pool.query(`SELECT commission_rules.changed_by, voice_calls.billing_interval_seconds,
+    voice_calls.recording_stopped_at, admin_accounts.can_manage_recordings, admin_accounts.can_reconcile_refunds,
+    admin_accounts.can_credit_wallets, call_recording_tracks.start_offset_ms, wallet_refund_reconciliations.provider_refund_id,
+    admin_wallet_credits.id
+    FROM commission_rules, platform_appearance, voice_calls, safety_reports, call_admin_actions, listener_withdrawals,
+    withdrawal_policy, withdrawal_audit, withdrawal_policy_audit, call_billing_policy, call_billing_policy_audit,
+    community_guidelines, admin_account_actions, admin_accounts, call_recordings, recording_access_log,
+    admin_directory_exports, call_recording_tracks, call_recording_track_audit, wallet_refund_reconciliations,
+    admin_wallet_credits WHERE false`); },
+  wallet: createWallet({ pool, gateway }),
 });
 app.use('/console', express.static(fileURLToPath(new URL('../../../frontend/admin/dist/', import.meta.url))));
 const expiry = callsEnabled ? startCallExpiry(pool) : null;
