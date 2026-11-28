@@ -42,8 +42,15 @@ class _LiveCallPageState extends State<LiveCallPage> {
   bool _recordingConsent = false;
   bool _captureAttempted = false;
   bool _savingAudio = false;
+  bool _ending = false;
   bool _recordingActive = false;
   Future<CallAudioCapture>? _capture;
+  Future<void>? _stoppingCapture;
+  Uint8List? _recordedBytes;
+  String? _recordedType;
+  int? _recordingOffset;
+  final _callClock = Stopwatch();
+  int _lastCallElapsed = 0;
 
   String get _status => _call['status'] as String;
   bool get _outgoing => _call['outgoing'] == true;
@@ -66,7 +73,7 @@ class _LiveCallPageState extends State<LiveCallPage> {
   }
 
   Future<void> _release() async {
-    await _finishCapture(keep: false);
+    await _stopCapture(keep: false);
     final stream = _microphone;
     final fallback = _remoteFallback;
     final peer = _peer;
@@ -218,21 +225,57 @@ class _LiveCallPageState extends State<LiveCallPage> {
     }
   }
 
-  Future<void> _finishCapture({required bool keep}) async {
+  Future<void> _stopCapture({required bool keep}) async {
+    if (_stoppingCapture case final pending?) {
+      await pending;
+      return;
+    }
     final capture = _capture;
     if (capture == null) return;
     _capture = null;
+    if (mounted && _recordingActive) setState(() => _recordingActive = false);
+    final pending = _collectCapture(capture, keep);
+    _stoppingCapture = pending;
+    await pending;
+    _stoppingCapture = null;
+  }
+
+  Future<void> _collectCapture(
+      Future<CallAudioCapture> capture, bool keep) async {
     try {
       final recorder = await capture;
       final bytes = await recorder.stop(keep: keep);
       if (!keep) return;
       if (bytes == null || bytes.isEmpty) throw StateError('Missing audio');
-      await widget.api.uploadCallAudio(
-          '$_endpoint/recording', widget.token, bytes, recorder.contentType);
+      _recordedBytes = bytes;
+      _recordedType = recorder.contentType;
     } catch (_) {
       if (keep && mounted) {
         setState(() => _error = 'Your call audio could not be saved.');
       }
+    }
+  }
+
+  Future<void> _uploadCapture() async {
+    final bytes = _recordedBytes;
+    if (bytes == null || _savingAudio || !mounted) return;
+    setState(() => _savingAudio = true);
+    try {
+      await widget.api.uploadCallAudio(
+        '$_endpoint/recording?startOffsetMs=${_recordingOffset ?? 0}',
+        widget.token,
+        bytes,
+        _recordedType!,
+      );
+      _recordedBytes = null;
+      if (mounted) setState(() => _error = null);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error =
+            'Recording upload failed. Retry before leaving this screen.');
+      }
+    } finally {
+      if (mounted) setState(() => _savingAudio = false);
     }
   }
 
@@ -241,10 +284,12 @@ class _LiveCallPageState extends State<LiveCallPage> {
     if (_captureAttempted ||
         stream == null ||
         _status != 'connected' ||
+        _call['recordingStopped'] == true ||
         _call['recordingConsented'] != true) {
       return;
     }
     _captureAttempted = true;
+    _recordingOffset = _lastCallElapsed + _callClock.elapsedMilliseconds;
     final recorder = CallAudioCapture();
     final pending = recorder.start(stream).then((_) => recorder);
     _capture = pending;
@@ -263,15 +308,22 @@ class _LiveCallPageState extends State<LiveCallPage> {
 
   Future<void> _replaceCall(Map<String, dynamic> next) async {
     if (!mounted || _over) return;
-    setState(() => _call = next);
+    _lastCallElapsed = next['elapsedMs'] as int? ?? 0;
+    _callClock
+      ..reset()
+      ..start();
+    setState(() {
+      _call = next;
+      _ending = _over;
+    });
+    if (_over || next['recordingStopped'] == true) {
+      await _stopCapture(keep: true);
+    }
     if (_over) {
       _timer?.cancel();
-      if (_capture != null) {
-        setState(() => _savingAudio = true);
-        await _finishCapture(keep: true);
-        if (mounted) setState(() => _savingAudio = false);
-      }
       await _release();
+      await _uploadCapture();
+      if (mounted) setState(() => _ending = false);
     }
   }
 
@@ -329,6 +381,10 @@ class _LiveCallPageState extends State<LiveCallPage> {
         _micClosed = true;
       }
       if (action == 'accept') await _acquireMicrophone();
+      if (action == 'stop_recording' || action == 'hangup') {
+        _captureAttempted = true;
+        await _stopCapture(keep: true);
+      }
       if (!mounted) return;
       final result = await _request('POST', '/control', body: {
         'action': action,
@@ -356,7 +412,7 @@ class _LiveCallPageState extends State<LiveCallPage> {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       unawaited(Helper.setMicrophoneMuted(_muted).catchError((Object _) {
         if (_muted && _capture != null) {
-          unawaited(_finishCapture(keep: false));
+          unawaited(_stopCapture(keep: false));
           if (mounted) {
             setState(() {
               _recordingActive = false;
@@ -400,7 +456,7 @@ class _LiveCallPageState extends State<LiveCallPage> {
           : 'Call ended',
     };
     return PopScope(
-        canPop: _over && !_savingAudio,
+        canPop: _over && !_ending && !_savingAudio,
         onPopInvokedWithResult: (popped, _) {
           if (!popped && !_over) unawaited(_control('hangup'));
         },
@@ -429,7 +485,24 @@ class _LiveCallPageState extends State<LiveCallPage> {
                           avatar: Icon(Icons.fiber_manual_record,
                               color: Colors.red),
                           label: Text('Recording')),
-                    if (_savingAudio) const LinearProgressIndicator(),
+                    if (_ending || _savingAudio)
+                      const LinearProgressIndicator(),
+                    if (_status == 'connected' &&
+                        _call['recordingConsented'] == true &&
+                        _call['recordingStopped'] != true)
+                      OutlinedButton(
+                        onPressed:
+                            _busy ? null : () => _control('stop_recording'),
+                        child: const Text('Stop recording'),
+                      ),
+                    if (_over &&
+                        !_ending &&
+                        !_savingAudio &&
+                        _recordedBytes != null)
+                      OutlinedButton(
+                        onPressed: _uploadCapture,
+                        child: const Text('Retry recording upload'),
+                      ),
                     if (_status == 'connected' || _status == 'completed') ...[
                       const SizedBox(height: 14),
                       Text('${_call['durationSeconds']} seconds',
@@ -477,7 +550,9 @@ class _LiveCallPageState extends State<LiveCallPage> {
                           onPressed: _busy ? null : () => _control('decline'),
                           child: const Text('Decline')),
                     ] else if (_over) ...[
-                      if (!_savingAudio && _call['canReport'] == true)
+                      if (!_ending &&
+                          !_savingAudio &&
+                          _call['canReport'] == true)
                         OutlinedButton(
                             onPressed: () async {
                               final blocked = await Navigator.push<bool>(
@@ -493,7 +568,7 @@ class _LiveCallPageState extends State<LiveCallPage> {
                             },
                             child: const Text('Call details')),
                       FilledButton(
-                          onPressed: _savingAudio
+                          onPressed: _ending || _savingAudio
                               ? null
                               : () => Navigator.pop(context),
                           child: const Text('Done')),

@@ -38,6 +38,8 @@ function view(call, account) {
     billingIntervalSeconds: call.billing_interval_seconds, billingWarningSeconds: call.billing_warning_seconds,
     recordingRequested: !!call.seeker_recording_consent_at,
     recordingConsented: !!call.seeker_recording_consent_at && !!call.listener_recording_consent_at,
+    recordingStopped: !!call.recording_stopped_at,
+    elapsedMs: elapsed,
     recordingSaved: call.recording_saved,
     secondsLeft: outgoing && call.status === 'connected' ? Math.max(0, Number(maxIntervals * BigInt(interval) - BigInt(elapsed)) / 1000) : null,
     startedAt: call.created_at, endReason: call.end_reason, transactionId: call.transaction_id || null,
@@ -225,7 +227,7 @@ export function createCalls({ pool, ice = { stunUrls: [], turnUrls: [] }, record
   router.post('/:id/control', async (request, response) => {
     const account = request.account.id;
     const action = request.body?.action;
-    if (!['accept','decline','hangup','ready','seen','failed'].includes(action)) throw new RequestError(400, 'INVALID_ACTION', 'Invalid call action.');
+    if (!['accept','decline','hangup','ready','seen','failed','stop_recording'].includes(action)) throw new RequestError(400, 'INVALID_ACTION', 'Invalid call action.');
     const result = await inTransaction(pool, async (db) => {
       const call = await fetchCall(db, request.params.id, account, true);
       const now = call.server_now;
@@ -240,6 +242,11 @@ export function createCalls({ pool, ice = { stunUrls: [], turnUrls: [] }, record
         } else await db.query(`UPDATE voice_calls SET status = 'accepted', accepted_at = now(),
           listener_recording_consent_at = CASE WHEN seeker_recording_consent_at IS NOT NULL AND $2::boolean THEN now() END
           WHERE id = $1`, [call.id, Boolean(recordingStorage?.write) && request.body?.recordingConsent === true]);
+      } else if (action === 'stop_recording') {
+        if (call.status !== 'connected' || !call.seeker_recording_consent_at || !call.listener_recording_consent_at) {
+          throw new RequestError(409, 'RECORDING_UNAVAILABLE', 'This call has no active recording consent.');
+        }
+        await db.query('UPDATE voice_calls SET recording_stopped_at=coalesce(recording_stopped_at,now()) WHERE id=$1', [call.id]);
       } else if (action === 'hangup' || action === 'failed') {
         await endCall(db, call, call.connected_at ? 'completed' : action === 'failed' ? 'failed' : 'cancelled',
           action === 'failed' ? 'connection_failed' : 'hangup', now);

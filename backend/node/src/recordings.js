@@ -53,7 +53,7 @@ export function addAdminRecordingRoutes(router, pool, storage) {
       SELECT call_id,created_at,expires_at,deleted_at,'[]'::jsonb AS tracks FROM call_recordings
       UNION ALL
       SELECT call_id,min(created_at),min(expires_at),CASE WHEN bool_and(deleted_at IS NOT NULL) THEN max(deleted_at) END,
-        coalesce(jsonb_agg(jsonb_build_object('speaker',speaker,'contentType',content_type) ORDER BY speaker)
+        coalesce(jsonb_agg(jsonb_build_object('speaker',speaker,'contentType',content_type,'startOffsetMs',start_offset_ms) ORDER BY speaker)
           FILTER (WHERE deleted_at IS NULL AND expires_at>now()),'[]'::jsonb)
         FROM call_recording_tracks GROUP BY call_id
     ), catalog AS (

@@ -383,13 +383,15 @@ test('signup, listener verification, and wallet settlement against PostgreSQL', 
   assert.equal((await call(halfPath, 200, { action: 'accept', recordingConsent: true }, agreed)).call.recordingConsented, true);
   await call(halfPath, 200, { action: 'ready' }, agreed);
   await call(halfPath, 200, { action: 'ready' }, userSession);
+  assert.equal((await call(halfPath, 200, { action: 'stop_recording' }, agreed)).call.recordingStopped, true);
+  assert.equal((await call('/calls/' + halfMinute.id, 200, undefined, userSession)).call.recordingStopped, true);
   await new Promise((resolve) => setTimeout(resolve, 30));
   const halfSettled = (await call(halfPath, 200, { action: 'hangup' }, userSession)).call;
   assert.equal(halfSettled.grossPaise, '500');
   assert.equal(halfSettled.billingWarningSeconds, 45);
   const audio = Buffer.from('1a45dfa301020304','hex');
   const origin = 'http://127.0.0.1:' + server.address().port;
-  const upload = (id, token) => fetch(origin+'/calls/'+id+'/recording', {
+  const upload = (id, token) => fetch(origin+'/calls/'+id+'/recording?startOffsetMs=1', {
     method:'PUT', headers:{Authorization:'Bearer '+token,'Content-Type':'audio/webm'},body:audio,
   });
   assert.equal((await upload(opened.id,userSession.token)).status,409);

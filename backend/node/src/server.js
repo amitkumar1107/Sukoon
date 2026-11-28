@@ -16,12 +16,13 @@ import { createSafety } from './safety.js';
 import { createWithdrawals } from './withdrawals.js';
 import { createRecordingStorage, startRecordingRetention } from './recordings.js';
 import { createNeonStorage } from './neon-storage.js';
+import { voiceConfig } from './voice-config.js';
 
 const pool = createPool();
 pool.on('error', (error) => console.error('Idle PostgreSQL connection failed.', error.code ?? error.name));
 const port = Number(process.env.PORT ?? '8001');
 const host = process.env.HOST ?? '127.0.0.1';
-const callsEnabled = process.env.ENABLE_VOICE_CALLS === 'true';
+const { enabled: callsEnabled, ice } = voiceConfig(process.env);
 const urls = (value) => (value ?? '').split(',').map((url) => url.trim()).filter(Boolean);
 const adminOrigins = urls(process.env.ADMIN_WEB_ORIGINS).map((value) => {
   const url = new URL(value);
@@ -30,10 +31,6 @@ const adminOrigins = urls(process.env.ADMIN_WEB_ORIGINS).map((value) => {
   }
   return url.origin;
 });
-const ice = { stunUrls: urls(process.env.WEBRTC_STUN_URLS), turnUrls: urls(process.env.WEBRTC_TURN_URLS), turnSecret: process.env.WEBRTC_TURN_SECRET };
-if (callsEnabled && process.env.NODE_ENV === 'production' && (!ice.turnUrls.some((url) => /^turns?:/.test(url)) || !ice.turnSecret)) {
-  throw new Error('Production voice calls require TURN URLs and a TURN secret.');
-}
 const otp = createSupabaseOtp({ url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY });
 const priceCeiling = Number(process.env.LISTENER_PRICE_CEILING ?? '50');
 if (!Number.isSafeInteger(priceCeiling) || priceCeiling < 5 || priceCeiling > 21474836) {
@@ -60,7 +57,7 @@ const app = createApp({
   calls: callsEnabled ? createCalls({ pool, ice, recordingStorage }) : undefined,
   safety: createSafety(pool),
   withdrawals: createWithdrawals(pool),
-  readiness: async () => { await pool.query('SELECT commission_rules.changed_by, voice_calls.billing_interval_seconds, voice_calls.listener_recording_consent_at, admin_accounts.can_manage_recordings FROM commission_rules, platform_appearance, voice_calls, safety_reports, call_admin_actions, listener_withdrawals, withdrawal_policy, withdrawal_audit, withdrawal_policy_audit, call_billing_policy, call_billing_policy_audit, community_guidelines, admin_account_actions, admin_accounts, call_recordings, recording_access_log, admin_directory_exports, call_recording_tracks, call_recording_track_audit WHERE false'); },
+  readiness: async () => { await pool.query('SELECT commission_rules.changed_by, voice_calls.billing_interval_seconds, voice_calls.recording_stopped_at, admin_accounts.can_manage_recordings, call_recording_tracks.start_offset_ms FROM commission_rules, platform_appearance, voice_calls, safety_reports, call_admin_actions, listener_withdrawals, withdrawal_policy, withdrawal_audit, withdrawal_policy_audit, call_billing_policy, call_billing_policy_audit, community_guidelines, admin_account_actions, admin_accounts, call_recordings, recording_access_log, admin_directory_exports, call_recording_tracks, call_recording_track_audit WHERE false'); },
   wallet: createWallet({ pool, gateway: createRazorpay({
     keyId: process.env.RAZORPAY_KEY_ID,
     secret: process.env.RAZORPAY_KEY_SECRET,

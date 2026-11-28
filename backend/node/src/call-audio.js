@@ -16,6 +16,10 @@ export function addParticipantRecordingRoutes(router, pool, storage) {
     if (!uuid.test(id)) throw absent();
     const type = req.get('Content-Type');
     const audio = req.body;
+    const offset = req.query.startOffsetMs === undefined ? null : Number(req.query.startOffsetMs);
+    if (offset !== null && (!Number.isSafeInteger(offset) || offset < 0 || offset > 2147483647)) {
+      throw new RequestError(400, 'INVALID_RECORDING', 'Invalid recording start offset.');
+    }
     const signature = Buffer.isBuffer(audio) && (
       type === 'audio/webm' && audio.subarray(0,4).equals(Buffer.from('1a45dfa3','hex')) ||
       type === 'audio/mp4' && audio.subarray(4,8).toString() === 'ftyp');
@@ -27,6 +31,9 @@ export function addParticipantRecordingRoutes(router, pool, storage) {
       if (!call.connected_at || !call.upload_open || !call.seeker_recording_consent_at || !call.listener_recording_consent_at) {
         throw new RequestError(409, 'RECORDING_UNAVAILABLE', 'A completed call with consent from both participants is required.');
       }
+      if (offset !== null && offset > call.ended_at - call.connected_at) {
+        throw new RequestError(400,'INVALID_RECORDING','The recording starts outside the call.');
+      }
       const speaker = call.seeker_id === req.account.id ? 'seeker' : 'listener';
       const { rowCount: existing } = await db.query('SELECT 1 FROM call_recording_tracks WHERE call_id=$1 AND speaker=$2', [id,speaker]);
       if (existing) return;
@@ -34,8 +41,8 @@ export function addParticipantRecordingRoutes(router, pool, storage) {
       if (deleted) throw absent();
       const path = `consented/${call.id}/${speaker}.${types[type]}`;
       await storage.write(path, audio, type);
-      await db.query(`INSERT INTO call_recording_tracks (call_id,speaker,bytes,content_type,object_path,created_at,expires_at)
-        VALUES ($1,$2,$3,$4,$5,$6,$6::timestamptz+interval '2160 hours')`, [id,speaker,audio.length,type,path,call.ended_at]);
+      await db.query(`INSERT INTO call_recording_tracks (call_id,speaker,bytes,content_type,object_path,created_at,expires_at,start_offset_ms)
+        VALUES ($1,$2,$3,$4,$5,$6,$6::timestamptz+interval '2160 hours',$7)`, [id,speaker,audio.length,type,path,call.ended_at,offset]);
     });
     res.sendStatus(204);
   });

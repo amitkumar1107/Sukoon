@@ -559,7 +559,8 @@ function Recordings({ token, refreshKey }) {
   }, [token, refreshKey, query, status, page, revision]);
   return <section className="panel">
     <p>Super Admins can access recordings with consent from both participants.</p>
-    {selection && <RecordingTrack key={selection.path} {...selection} token={token} close={() => setSelection(null)} />}
+    {selection && (selection.tracks ? <ConversationPlayback key={selection.callId} {...selection} token={token} close={() => setSelection(null)} />
+      : <RecordingTrack key={selection.path} {...selection} token={token} close={() => setSelection(null)} />)}
     {deleting && <ModerationForm title="Delete this recording?" detail="Both audio tracks will be permanently removed from active storage."
       maxLength={500} cancel={() => setDeleting(null)} submit={async (reason) => {
         await api('recordings/' + deleting, token, 'DELETE', { reason });
@@ -581,6 +582,7 @@ function Recordings({ token, refreshKey }) {
         rows={data.recordings.map((item) => ({ id: item.callId, cells: [item.callId, item.seeker, item.listener,
           item.durationSeconds, date(item.createdAt), date(item.expiresAt), <Tag>{item.status}</Tag>,
           data.canManage && item.tracks.length > 0 && <div className="toolbar">
+            {item.tracks.length === 2 && <button onClick={() => setSelection(item)}>Play both tracks</button>}
             {item.tracks.map((track) => <button key={track.speaker} onClick={() => setSelection({
               path: 'recordings/' + item.callId + '/' + track.speaker,
               title: track.speaker === 'seeker' ? 'Seeker audio' : 'Listener audio',
@@ -593,6 +595,61 @@ function Recordings({ token, refreshKey }) {
         <span>Page {page}</span><button disabled={!data.hasMore} onClick={() => setPage(page + 1)}>Next</button></div>
     </>}
   </section>;
+}
+
+function ConversationPlayback({ callId, tracks, token, close }) {
+  const audio = React.useRef(null);
+  const [busy, setBusy] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState('');
+  const pending = React.useRef(null);
+  useEffect(() => () => {
+    pending.current?.abort();
+    void audio.current?.close();
+  }, []);
+  async function play() {
+    setBusy(true);
+    setError('');
+    const controller = new AbortController();
+    pending.current = controller;
+    try {
+      const context = audio.current ??= new AudioContext();
+      await context.resume();
+      const decoded = await Promise.all(tracks.map(async ({ speaker, startOffsetMs }) => {
+        const r = await fetch(apiOrigin + '/admin/recordings/' + callId + '/' + speaker + '/play',
+          { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store', signal: controller.signal });
+        if (!r.ok) throw new Error('A recording track could not be opened.');
+        return { buffer: await context.decodeAudioData(await r.arrayBuffer()), offset: (startOffsetMs ?? 0) / 1000 };
+      }));
+      if (controller.signal.aborted) return;
+      let remaining = decoded.length;
+      const start = context.currentTime + 0.1;
+      const first = Math.min(...decoded.map(({ offset }) => offset));
+      for (const { buffer, offset } of decoded) {
+        const source = context.createBufferSource();
+        const gain = context.createGain();
+        gain.gain.value = 0.5;
+        source.buffer = buffer;
+        source.connect(gain).connect(context.destination);
+        source.onended = () => { if (--remaining === 0 && !controller.signal.aborted) setPlaying(false); };
+        source.start(start + offset - first);
+      }
+      setPlaying(true);
+    } catch (error) {
+      if (!controller.signal.aborted) setError(error.message);
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+  return <div className="panel">
+    <h3>Conversation audio</h3>
+    {tracks.some((track) => track.startOffsetMs == null) && <p>Older audio without timing data starts together.</p>}
+    <div className="toolbar">
+      <button disabled={busy || playing} onClick={play}>{busy ? 'Loading audio…' : playing ? 'Playing' : 'Play conversation'}</button>
+      <button onClick={close}>{playing ? 'Stop playback' : 'Close'}</button>
+    </div>
+    {error && <p role="alert" className="error">{error}</p>}
+  </div>;
 }
 
 function RecordingTrack({ path, title, filename, token, close }) {
