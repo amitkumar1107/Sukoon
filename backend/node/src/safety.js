@@ -103,6 +103,12 @@ const reportQuery = `SELECT r.id,r.call_id AS "callId",r.reporter_id AS "reporte
   r.assigned_admin AS "assignedAdmin", a.full_name AS reporter,b.full_name AS reported,b.status AS "accountStatus"
   FROM safety_reports r JOIN accounts a ON a.id=r.reporter_id JOIN accounts b ON b.id=r.reported_id`;
 
+function moderationFilters({ q = '', status = '', page = '1' }, statuses) {
+  if (typeof q !== 'string' || q.length > 100 || !statuses.includes(status) ||
+      typeof page !== 'string' || !/^[1-9]\d{0,4}$/.test(page)) throw invalid('Check the search, status, and page.');
+  return { q: q.trim(), status, page: Number(page) };
+}
+
 export function addSafetyAdminRoutes(router, pool) {
   router.post('/calls/:id/force-end', async (request, response) => {
     const { id } = request.params;
@@ -116,13 +122,18 @@ export function addSafetyAdminRoutes(router, pool) {
     });
     response.sendStatus(204);
   });
-  router.get('/reports', async (_request, response) => {
-    const { rows } = await pool.query(`${reportQuery} ORDER BY (r.status = 'resolved'),r.priority DESC,r.created_at DESC LIMIT 150`);
+  router.get('/reports', async (request, response) => {
+    const { q, status, page } = moderationFilters(request.query, ['', 'priority', 'open', 'investigating', 'resolved']);
+    const { rows } = await pool.query(`${reportQuery}
+      WHERE ($1='' OR strpos(lower(a.full_name),lower($1))>0 OR strpos(lower(b.full_name),lower($1))>0
+        OR strpos(r.id::text,lower($1))>0)
+        AND ($2='' OR r.status=$2 OR ($2='priority' AND r.status<>'resolved' AND r.priority))
+      ORDER BY (r.status = 'resolved'),r.priority DESC,r.created_at DESC,r.id LIMIT 26 OFFSET $3`, [q, status, (page - 1) * 25]);
     const { rows: [summary] } = await pool.query(`SELECT count(*) FILTER (WHERE status <> 'resolved')::int AS "openReports",
       count(*) FILTER (WHERE status <> 'resolved' AND priority)::int AS "highPriority",
       count(*) FILTER (WHERE resolved_at >= date_trunc('month',now()))::int AS "resolvedThisMonth",
       (SELECT count(*)::int FROM accounts WHERE status='suspended') AS "suspendedAccounts" FROM safety_reports`);
-    response.json({ reports: rows.map(({ description: _description, ...item }) => item), summary });
+    response.json({ reports: rows.slice(0, 25).map(({ description: _description, ...item }) => item), summary, page, hasMore: rows.length > 25 });
   });
   router.get('/reports/:id', async (request, response) => {
     const id = request.params.id;
@@ -162,11 +173,16 @@ export function addSafetyAdminRoutes(router, pool) {
     });
     response.sendStatus(204);
   });
-  router.get('/reviews', async (_request, response) => {
+  router.get('/reviews', async (request, response) => {
+    const { q, status, page } = moderationFilters(request.query, ['', 'visible', 'hidden']);
     const { rows } = await pool.query(`SELECT r.call_id AS id,r.rating,r.review_text AS text,r.visible,r.created_at AS "createdAt",
       a.full_name AS seeker,b.full_name AS listener FROM call_reviews r JOIN accounts a ON a.id=r.seeker_id
-      JOIN accounts b ON b.id=r.listener_id ORDER BY r.created_at DESC LIMIT 150`);
-    response.json({ reviews: rows });
+      JOIN accounts b ON b.id=r.listener_id
+      WHERE ($1='' OR strpos(lower(a.full_name),lower($1))>0 OR strpos(lower(b.full_name),lower($1))>0
+        OR strpos(lower(coalesce(r.review_text,'')),lower($1))>0)
+        AND ($2='' OR r.visible=($2='visible'))
+      ORDER BY r.created_at DESC,r.call_id LIMIT 26 OFFSET $3`, [q, status, (page - 1) * 25]);
+    response.json({ reviews: rows.slice(0, 25), page, hasMore: rows.length > 25 });
   });
   router.patch('/reviews/:id', async (request, response) => {
     const id = request.params.id;

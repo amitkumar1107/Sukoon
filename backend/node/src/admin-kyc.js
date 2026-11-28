@@ -10,6 +10,7 @@ import { addWithdrawalAdminRoutes } from './withdrawals.js';
 import { addCallBillingAdminRoutes } from './call-billing.js';
 import { addAdminAccountRoutes } from './admin-accounts.js';
 import { addAdminRecordingRoutes } from './recordings.js';
+import { addAdminPaymentRoutes } from './admin-payments.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -17,7 +18,7 @@ function missing() {
   return new RequestError(404, 'KYC_RECORD_NOT_FOUND', 'This verification record could not be found.');
 }
 
-export function createAdminKyc({ pool, storage, key, priceCeiling = 50, recordingStorage }) {
+export function createAdminKyc({ pool, storage, key, priceCeiling = 50, recordingStorage, gateway }) {
   const router = Router();
 
   router.post('/login', async (request, response) => {
@@ -38,12 +39,14 @@ export function createAdminKyc({ pool, storage, key, priceCeiling = 50, recordin
   });
 
   router.use(async (request, _response, next) => {
-    const { rows: [admin] } = await pool.query(`SELECT a.id,a.can_play_recordings,a.can_manage_recordings FROM admin_sessions s JOIN admin_accounts a ON a.id = s.admin_id
+    const { rows: [admin] } = await pool.query(`SELECT a.id,a.can_play_recordings,a.can_manage_recordings,a.can_reconcile_refunds,a.can_credit_wallets FROM admin_sessions s JOIN admin_accounts a ON a.id = s.admin_id
       WHERE s.token_hash = $1 AND s.expires_at > now() AND a.active`, [tokenHash(request)]);
     if (!admin) throw new RequestError(401, 'ADMIN_SESSION_REQUIRED', 'Log in to the admin dashboard.');
     request.adminId = admin.id;
     request.canPlayRecordings = admin.can_play_recordings;
     request.canManageRecordings = admin.can_manage_recordings;
+    request.canReconcileRefunds = admin.can_reconcile_refunds;
+    request.canCreditWallets = admin.can_credit_wallets;
     next();
   });
 
@@ -53,6 +56,7 @@ export function createAdminKyc({ pool, storage, key, priceCeiling = 50, recordin
   addCallBillingAdminRoutes(router, pool, priceCeiling);
   addAdminAccountRoutes(router, pool);
   addAdminRecordingRoutes(router, pool, recordingStorage);
+  addAdminPaymentRoutes(router, pool, gateway);
 
   router.post('/logout', async (request, response) => {
     await pool.query('DELETE FROM admin_sessions WHERE token_hash = $1', [tokenHash(request)]);

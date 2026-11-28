@@ -60,7 +60,7 @@ function Table({ headers, rows, empty }) {
     : <p className="empty">{empty}</p>;
 }
 
-function Tag({ children }) { return <span className="tag">{children}</span>; }
+function Tag({ children, tone }) { return <span className={tone ? `tag tag-${tone}` : 'tag'}>{children}</span>; }
 
 function Overview({ data, select, token }) {
   const cards = [['Total users', data.totalUsers, 'Users'], ['Total listeners', data.totalListeners, 'Listeners'],
@@ -208,7 +208,7 @@ function Directory({ role, token, refreshKey }) {
 }
 
 const accountTabs = {
-  wallet: ['Wallet', ['Transaction', 'Amount', 'Date'], (row) => [statusText(row.kind), money(row.amountPaise), date(row.createdAt)]],
+  wallet: ['Wallet', ['Transaction', 'Amount', 'Date'], (row) => [row.kind === 'admin_credit' ? 'Admin credit' : statusText(row.kind), money(row.amountPaise), date(row.createdAt)]],
   calls: ['Call history', ['Seeker', 'Listener', 'Status', 'Seconds', 'Charge', 'Date'], (row) => [row.seeker, row.listener, statusText(row.status), row.durationSeconds, money(row.grossPaise), date(row.createdAt)]],
   reports: ['Reports', ['Reported by', 'Account reported', 'Reason', 'Status', 'Date'], (row) => [row.reporter, row.target, statusText(row.reason), statusText(row.status), date(row.createdAt)]],
   reviews: ['Reviews', ['Seeker', 'Listener', 'Rating', 'Review', 'Status', 'Date'], (row) => [row.seeker, row.listener, row.rating, <div className="review-copy">{row.reviewText}</div>, row.visible ? 'Visible' : 'Hidden', date(row.createdAt)]],
@@ -227,6 +227,8 @@ function AccountDetails({ id, role, token, back }) {
   const [tabError, setTabError] = useState('');
   const [retry, setRetry] = useState(0);
   const [action, setAction] = useState(null);
+  const [creditOpen, setCreditOpen] = useState(false);
+  const [creditNotice, setCreditNotice] = useState('');
   useEffect(() => {
     let current = true;
     api(path, token).then((result) => { if (current) { setProfile(result); setProfileError(''); } })
@@ -236,6 +238,7 @@ function AccountDetails({ id, role, token, back }) {
   useEffect(() => {
     if (!accountTabs[tab]) return;
     let current = true;
+    setTabError('');
     api(path + '/' + tab, token).then((result) => { if (current) setDetail(result); })
       .catch((err) => { if (current) setTabError(err.message); });
     return () => { current = false; };
@@ -283,7 +286,22 @@ function AccountDetails({ id, role, token, back }) {
           <dt>Topics</dt><dd>{profile.topics?.join(', ')}</dd><dt>Rate per minute</dt><dd>{money(profile.pricePaise)}</dd></>}
       </dl>}
       {tab === 'kyc' && <Verification token={token} listenerId={id} onChanged={() => setRetry((value) => value + 1)} />}
-      {tab === 'wallet' && <h3>Balance {money(profile.balancePaise)}</h3>}
+      {tab === 'wallet' && <>
+        <div className="toolbar">
+          <h3>Balance {money(profile.balancePaise)}</h3>
+          {profile.canCreditWallet && profile.status === 'active' && profile.balancePaise != null &&
+            <button className="primary" disabled={creditOpen} onClick={() => { setCreditNotice(''); setCreditOpen(true); }}>Add money</button>}
+        </div>
+        {creditNotice && <p role="status">{creditNotice}</p>}
+        {creditOpen && <WalletCreditForm fullName={profile.fullName} cancel={() => setCreditOpen(false)}
+          submit={async (credit) => {
+            const result = await api(path + '/wallet/credits', token, 'POST', credit);
+            setProfile((current) => ({ ...current, balancePaise: result.balancePaise }));
+            setCreditOpen(false);
+            setCreditNotice(`${money(result.amountPaise)} added to the wallet.`);
+            setRetry((value) => value + 1);
+          }} />}
+      </>}
       {tabError && <p className="error" role="alert">{tabError}</p>}
       {accountTabs[tab] && !detail && !tabError && <p role="status">Loading {accountTabs[tab][0].toLowerCase()}…</p>}
       {accountTabs[tab] && detail && <>
@@ -293,6 +311,55 @@ function AccountDetails({ id, role, token, back }) {
       </>}
     </>}
   </section>;
+}
+
+function WalletCreditForm({ fullName, cancel, submit }) {
+  const [amount, setAmount] = useState('');
+  const [reason, setReason] = useState('');
+  const [credit, setCredit] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const input = /^(\d+)(?:\.(\d{1,2}))?$/.exec(amount.trim());
+  const amountPaise = input ? Number(input[1] + (input[2] ?? '').padEnd(2, '0')) : 0;
+  const valid = Number.isSafeInteger(amountPaise) && amountPaise > 0 && reason.trim().length > 0;
+
+  async function confirm(event) {
+    event.preventDefault();
+    if (busy) return;
+    if (!credit) {
+      if (valid) setCredit({ requestId: crypto.randomUUID(), amountPaise, reason: reason.trim() });
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      await submit(credit);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <form className="moderation-form panel" onSubmit={confirm}>
+    <h3>{credit ? 'Confirm wallet credit' : 'Add money to wallet'}</h3>
+    {credit ? <>
+      <p>Add {money(credit.amountPaise)} to {fullName}’s wallet.</p>
+      <p>Reason: {credit.reason}</p>
+    </> : <>
+      <label>Amount (₹)<input value={amount} inputMode="decimal" maxLength={17} required
+        onChange={(event) => setAmount(event.target.value)} placeholder="0.00" /></label>
+      <label>Reason<textarea value={reason} required maxLength={500} onChange={(event) => setReason(event.target.value)} /></label>
+    </>}
+    {error && <p className="error" role="alert">{error}</p>}
+    <div className="toolbar">
+      <button type="button" disabled={busy} onClick={cancel}>Cancel</button>
+      {credit && !error && <button type="button" disabled={busy} onClick={() => setCredit(null)}>Edit</button>}
+      <button type="submit" className="primary" disabled={busy || (!credit && !valid)}>
+        {busy ? 'Adding…' : error ? 'Retry credit' : credit ? 'Confirm and add' : 'Review credit'}
+      </button>
+    </div>
+  </form>;
 }
 
 function Appearance({ current, save }) {
@@ -416,29 +483,101 @@ function ModerationForm({ title, detail, required = true, challenge, maxLength =
   </form>;
 }
 
-function Calls({ data, token, refresh }) {
+function Calls({ active, token, refreshKey }) {
   const [selected, setSelected] = useState(null);
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setData(null);
+    setError('');
+    const timer = setTimeout(() => {
+      const queryString = new URLSearchParams({ view: active ? 'active' : 'history', q: query, status, page });
+      api('calls?' + queryString, token).then((result) => { if (current) setData(result); })
+        .catch((failure) => { if (current) setError(failure.message); });
+    }, 180);
+    return () => { current = false; clearTimeout(timer); };
+  }, [active, token, query, status, page, refreshKey, reload]);
   async function forceEnd(note) {
     await api(`calls/${selected.id}/force-end`, token, 'POST', { note, confirmation: 'END' });
     setSelected(null);
-    refresh();
+    setReload(reload + 1);
   }
   return <section className="panel">
+    <div className="toolbar">
+      <label>Search<input placeholder="Participant or call ID" value={query} maxLength={100}
+        onChange={(event) => { setQuery(event.target.value); setPage(1); }} /></label>
+      {!active && <label>Status<select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}>
+        <option value="">All statuses</option>
+        {['completed', 'declined', 'missed', 'cancelled', 'failed'].map((value) =>
+          <option key={value} value={value}>{value[0].toUpperCase() + value.slice(1)}</option>)}
+      </select></label>}
+    </div>
     {selected && <ModerationForm key={selected.id} title="Force end call?" challenge="END"
       detail={`The call between ${selected.seeker} and ${selected.listener} will end immediately. This action is logged.`}
       cancel={() => setSelected(null)} submit={forceEnd} />}
-    <Table headers={['Seeker', 'Listener', 'Status', 'Duration', 'Rate', 'Charge', 'Started', 'Action']}
-      rows={data.calls.map((item) => ({ id: item.id, cells: [item.seeker, item.listener, <Tag>{statusText(item.status)}</Tag>,
-        `${item.durationSeconds}s`, `${money(item.ratePaise)}/min`, item.active ? 'Pending' : money(item.grossPaise), date(item.startedAt),
-        item.active ? <button onClick={() => setSelected(item)}>Force end</button> : '—'] }))} empty="No calls in this view." />
+    {error ? <div role="alert"><p className="error">{error}</p><button onClick={() => setReload(reload + 1)}>Retry</button></div>
+      : !data ? <p role="status">Loading calls…</p> : <>
+        <Table headers={active
+          ? ['Seeker', 'Listener', 'Status', 'Duration', 'Rate', 'Started', 'Action']
+          : ['Seeker', 'Listener', 'Status', 'Duration', 'Gross', 'Commission', 'Listener earning', 'Started']}
+          rows={data.calls.map((item) => ({ id: item.id, cells: [
+            item.seeker, item.listener, <Tag>{statusText(item.status)}</Tag>, `${item.durationSeconds}s`,
+            ...(active ? [`${money(item.ratePaise)}/min`, date(item.startedAt), <button onClick={() => setSelected(item)}>Force end</button>]
+              : [money(item.grossPaise), money(item.commissionPaise), money(item.listenerPaise), date(item.startedAt)]),
+          ] }))} empty="No calls match these filters." />
+        <div className="toolbar" aria-label="Call pages">
+          <button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+          <span>Page {page}</span>
+          <button disabled={!data.hasMore} onClick={() => setPage(page + 1)}>Next</button>
+        </div>
+      </>}
   </section>;
 }
 
-function Reports({ data, token, refresh }) {
+function useModerationList(resource, token, refreshKey) {
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState(null);
+  const [loadError, setLoadError] = useState('');
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setData(null);
+    setLoadError('');
+    const timer = setTimeout(() => {
+      api(resource + '?' + new URLSearchParams({ q: query, status, page }), token)
+        .then((result) => { if (current) setData(result); })
+        .catch((failure) => { if (current) setLoadError(failure.message); });
+    }, 180);
+    return () => { current = false; clearTimeout(timer); };
+  }, [resource, token, query, status, page, refreshKey, reload]);
+  return { data, loadError, query, status, page, setPage,
+    search: (value) => { setQuery(value); setPage(1); },
+    filter: (value) => { setStatus(value); setPage(1); },
+    refresh: () => setReload((value) => value + 1) };
+}
+
+function ModerationResults({ list, emptyLabel, children }) {
+  if (list.loadError) return <div role="alert"><p className="error">{list.loadError}</p><button onClick={list.refresh}>Retry</button></div>;
+  if (!list.data) return <p role="status">Loading {emptyLabel}…</p>;
+  return <>{children}<div className="toolbar" aria-label={`${emptyLabel} pages`}>
+    <button disabled={list.page === 1} onClick={() => list.setPage(list.page - 1)}>Previous</button>
+    <span>Page {list.page}</span>
+    <button disabled={!list.data.hasMore} onClick={() => list.setPage(list.page + 1)}>Next</button>
+  </div></>;
+}
+
+function Reports({ token, refreshKey }) {
+  const list = useModerationList('reports', token, refreshKey);
   const [report, setReport] = useState(null);
   const [action, setAction] = useState('');
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState('');
   const [pending, setPending] = useState(false);
   async function open(id) {
     setPending(true);
@@ -451,7 +590,7 @@ function Reports({ data, token, refresh }) {
     await api(`reports/${report.id}`, token, 'PATCH', { action, note });
     setAction('');
     await open(report.id);
-    refresh();
+    list.refresh();
   }
   if (report) return <section className="panel"><div className="toolbar"><button onClick={() => { setReport(null); setAction(''); setError(''); }}>Back to reports</button>
     <h2>Report details</h2><Tag>{statusText(report.status)}</Tag>{report.priority && <Tag>High priority</Tag>}</div>
@@ -470,35 +609,45 @@ function Reports({ data, token, refresh }) {
       detail={action === 'block' || action === 'suspend' ? 'The account will be signed out and any active calls will end.' : undefined}
       cancel={() => setAction('')} submit={complete} />}
   </section>;
-  const rows = data.reports.filter((item) => !filter || item.status === filter || (filter === 'priority' && item.status !== 'resolved' && item.priority));
-  return <><div className="stats">{[['Open reports', 'openReports'], ['High priority', 'highPriority'], ['Resolved this month', 'resolvedThisMonth'], ['Suspended accounts', 'suspendedAccounts']]
-    .map(([label, key]) => <div className="panel metric" key={key}><span>{label}</span><strong>{data.summary[key]}</strong></div>)}</div>
-    <section className="panel"><div className="toolbar"><select aria-label="Report status" value={filter} onChange={(event) => setFilter(event.target.value)}>
+  return <>{list.data && <div className="stats">{[['Open reports', 'openReports'], ['High priority', 'highPriority'], ['Resolved this month', 'resolvedThisMonth'], ['Suspended accounts', 'suspendedAccounts']]
+    .map(([label, key]) => <div className="panel metric" key={key}><span>{label}</span><strong>{list.data.summary[key]}</strong></div>)}</div>}
+    <section className="panel"><div className="toolbar">
+    <input aria-label="Search reports" placeholder="Participant or report ID" value={list.query} maxLength={100}
+      onChange={(event) => list.search(event.target.value)} />
+    <select aria-label="Report status" value={list.status} onChange={(event) => list.filter(event.target.value)}>
       <option value="">All reports</option><option value="priority">High priority</option><option value="open">Open</option><option value="investigating">Investigating</option><option value="resolved">Resolved</option>
     </select></div>{error && <p className="error" role="alert">{error}</p>}
+      <ModerationResults list={list} emptyLabel="reports">
       <Table headers={['Reporter', 'Reported account', 'Reason', 'Date', 'Status', 'Action']}
-        rows={rows.map((item) => ({ id: item.id, cells: [item.reporter, item.reported, reportReasons[item.reason], date(item.createdAt),
+        rows={list.data?.reports.map((item) => ({ id: item.id, cells: [item.reporter, item.reported, reportReasons[item.reason], date(item.createdAt),
           <><Tag>{statusText(item.status)}</Tag>{item.priority && <Tag>High priority</Tag>}</>,
           <button disabled={pending} onClick={() => open(item.id)}>{item.status === 'resolved' ? 'View' : 'Review'}</button>] }))} empty="No reports match these filters." />
+      </ModerationResults>
     </section></>;
 }
 
-function Reviews({ data, token, refresh }) {
-  const [query, setQuery] = useState('');
+function Reviews({ token, refreshKey }) {
+  const list = useModerationList('reviews', token, refreshKey);
   const [selected, setSelected] = useState(null);
-  const rows = data.reviews.filter((item) => `${item.seeker} ${item.listener} ${item.text}`.toLowerCase().includes(query.trim().toLowerCase()));
   async function save(note) {
     await api(`reviews/${selected.id}`, token, 'PATCH', { visible: !selected.visible, note });
     setSelected(null);
-    refresh();
+    list.refresh();
   }
-  return <section className="panel"><div className="toolbar"><input aria-label="Search reviews" placeholder="Search reviews" value={query} onChange={(event) => setQuery(event.target.value)} /></div>
+  return <section className="panel"><div className="toolbar">
+    <input aria-label="Search reviews" placeholder="Search reviews" value={list.query} maxLength={100} onChange={(event) => list.search(event.target.value)} />
+    <select aria-label="Review visibility" value={list.status} onChange={(event) => list.filter(event.target.value)}>
+      <option value="">All reviews</option><option value="visible">Visible</option><option value="hidden">Hidden</option>
+    </select>
+    </div>
     {selected && <ModerationForm key={selected.id} title={selected.visible ? 'Hide review?' : 'Restore review?'}
       detail={selected.visible ? 'This review will leave public profiles and rating averages.' : 'This review will return to public profiles and rating averages.'}
       cancel={() => setSelected(null)} submit={save} />}
+    <ModerationResults list={list} emptyLabel="reviews">
     <Table headers={['Seeker', 'Listener', 'Rating', 'Review', 'Date', 'Status', 'Action']}
-      rows={rows.map((item) => ({ id: item.id, cells: [item.seeker, item.listener, `${item.rating} ★`, <div className="review-copy">{item.text || '—'}</div>, date(item.createdAt),
+      rows={list.data?.reviews.map((item) => ({ id: item.id, cells: [item.seeker, item.listener, `${item.rating} ★`, <div className="review-copy">{item.text || '—'}</div>, date(item.createdAt),
         <Tag>{item.visible ? 'Visible' : 'Hidden'}</Tag>, <button onClick={() => setSelected(item)}>{item.visible ? 'Hide' : 'Restore'}</button>] }))} empty="No reviews match this search." />
+    </ModerationResults>
   </section>;
 }
 
@@ -959,6 +1108,100 @@ function SafetyGuidelines({ token }) {
   </section>;
 }
 
+function Payments({ token, refreshKey }) {
+  const [query, setQuery] = useState('');
+  const [status, setStatus] = useState('');
+  const [page, setPage] = useState(1);
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(0);
+  const [selected, setSelected] = useState(null);
+  const [notice, setNotice] = useState('');
+  useEffect(() => {
+    let current = true;
+    setData(null);
+    setError('');
+    const timer = setTimeout(() => {
+      api('payments?' + new URLSearchParams({ q: query, status, page }), token)
+        .then((result) => { if (current) setData(result); })
+        .catch((failure) => { if (current) setError(failure.message); });
+    }, 180);
+    return () => { current = false; clearTimeout(timer); };
+  }, [query, status, page, token, reload, refreshKey]);
+  return <>
+    {data && <div className="stats">{[
+      ['Total captured', money(data.summary.capturedPaise)],
+      ['Successful payments', data.summary.capturedCount],
+      ['Pending payments', data.summary.pendingCount],
+      ['Reconciled refunds', money(data.summary.refundedPaise)],
+    ].map(([label, value]) => <article className="panel metric" key={label}><p>{label}</p><strong>{value}</strong></article>)}</div>}
+    <section className="panel payments-panel">
+      <div className="toolbar">
+        <label>Search<input placeholder="Transaction ID or user" value={query} maxLength={100}
+          onChange={(event) => { setQuery(event.target.value); setPage(1); }} /></label>
+        <label>Status<select value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}>
+          <option value="">All payments</option><option value="credited">Credited</option>
+          <option value="pending">Pending</option><option value="refunded">Refunded</option>
+        </select></label>
+      </div>
+      {notice && <p role="status">{notice}</p>}
+      {error ? <div role="alert"><p className="error">{error}</p><button onClick={() => setReload(reload + 1)}>Retry</button></div>
+        : !data ? <p role="status">Loading payments…</p> : <>
+          <Table headers={['Transaction ID', 'User', 'Amount', 'Payment method', 'Status', 'Date', 'Actions']}
+            rows={data.payments.map((item) => ({ id: item.id, cells: [
+              item.paymentReference ?? item.id, item.fullName, money(item.amountPaise), item.method,
+              <Tag tone={item.status}>{item.status}</Tag>, date(item.createdAt),
+              data.canReconcile && item.status === 'credited'
+                ? <button onClick={() => { setSelected(item); setNotice(''); }}>Reconcile refund</button>
+                : item.refundReference ?? '—',
+            ] }))} empty="No payments match these filters." />
+          <div className="toolbar" aria-label="Payment pages">
+            <button disabled={page === 1} onClick={() => setPage(page - 1)}>Previous</button>
+            <span>Page {page}</span>
+            <button disabled={!data.hasMore} onClick={() => setPage(page + 1)}>Next</button>
+          </div>
+        </>}
+    </section>
+    {selected && <RefundForm item={selected} token={token} close={() => setSelected(null)}
+      onSaved={() => { setSelected(null); setNotice('Verified refund reconciled. The wallet and audit log have been updated.'); setReload(reload + 1); }} />}
+  </>;
+}
+
+function RefundForm({ item, token, close, onSaved }) {
+  const [reference, setReference] = useState('');
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function reconcile(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      await api(`payments/${item.id}/reconcile-refund`, token, 'POST', { reference: reference.trim(), reason: reason.trim() });
+      onSaved();
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <form className="panel payments-panel" onSubmit={reconcile}>
+    <h2>Reconcile refund</h2>
+    <p>{item.fullName} · {money(item.amountPaise)} · {item.paymentReference}</p>
+    <p>Use a processed full refund from Razorpay. Confirmation verifies the provider reference and deducts the amount from the wallet.</p>
+    <label>Razorpay refund reference<input value={reference} autoFocus required maxLength={55}
+      placeholder="rfnd_…" onChange={(event) => setReference(event.target.value)} /></label>
+    <label>Reason<textarea value={reason} required maxLength={500} onChange={(event) => setReason(event.target.value)} /></label>
+    {error && <p role="alert" className="error">{error}</p>}
+    <div className="toolbar">
+      <button type="button" disabled={busy} onClick={close}>Cancel</button>
+      <button type="submit" className="primary" disabled={busy || !/^rfnd_[a-z0-9]{1,50}$/i.test(reference.trim()) || !reason.trim()}>
+        {busy ? 'Verifying…' : 'Verify and reconcile'}
+      </button>
+    </div>
+  </form>;
+}
+
 function PlatformSettings({ token, appearance, saveAppearance }) {
   const [tab, setTab] = useState('general');
   return <>
@@ -980,7 +1223,7 @@ function App() {
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
   const callSection = section === 'Active calls' || section === 'Call history';
-  const resource = { Dashboard: 'overview', 'Active calls': 'calls?view=active', 'Call history': 'calls?view=history', Payments: 'payments', 'Reports & moderation': 'reports', Reviews: 'reviews', 'Platform settings': 'appearance' }[section];
+  const resource = { Dashboard: 'overview', 'Platform settings': 'appearance' }[section];
   useEffect(() => { if (!token) return; api('appearance', token).then(({ accentColor }) => { setAccent(accentColor); }).catch(() => {}); }, [token]);
   useEffect(() => {
     let current = true;
@@ -999,20 +1242,19 @@ function App() {
     : section === 'Dashboard' ? <Overview data={data} select={select} token={token} />
     : section === 'Users' || section === 'Listeners' ? <Directory key={section} token={token}
       refreshKey={reload} role={section === 'Users' ? 'user' : 'listener'} />
-    : callSection ? <Calls data={data} token={token} refresh={() => setReload(reload + 1)} />
+    : callSection ? <Calls key={section} active={section === 'Active calls'} token={token} refreshKey={reload} />
     : section === 'Withdrawals' ? <Withdrawals token={token} refreshKey={reload} />
-    : section === 'Payments' ? <section className="panel"><Table headers={['User', 'Amount', 'Payment method', 'Status', 'Created']}
-      rows={data.payments.map((item) => ({ id: item.id, cells: [item.fullName, money(item.amountPaise), item.method, <Tag>{item.credited ? 'Credited' : 'Pending'}</Tag>, date(item.createdAt)] }))} empty="No wallet payments yet." /></section>
+    : section === 'Payments' ? <Payments token={token} refreshKey={reload} />
     : section === 'Commission' ? <Commission token={token} refreshKey={reload} />
     : section === 'Recordings' ? <Recordings token={token} refreshKey={reload} />
-    : section === 'Reports & moderation' ? <Reports data={data} token={token} refresh={() => setReload(reload + 1)} />
-    : section === 'Reviews' ? <Reviews data={data} token={token} refresh={() => setReload(reload + 1)} />
+    : section === 'Reports & moderation' ? <Reports token={token} refreshKey={reload} />
+    : section === 'Reviews' ? <Reviews token={token} refreshKey={reload} />
     : section === 'Platform settings' ? <PlatformSettings token={token} appearance={data.accentColor} saveAppearance={async (accentColor) => {
       const next = await api('appearance', token, 'PATCH', { accentColor }); setData(next); setAccent(next.accentColor);
     }} /> : <section className="panel"><p>{section} is unavailable in this build.</p></section>;
   return <div className="admin-shell"><aside><Brand /><nav aria-label="Admin sections">{sections.map((name) => <button key={name}
     aria-current={section === name ? 'page' : undefined} onClick={() => select(name)}>{name}</button>)}</nav><button className="logout" onClick={() => logout().catch(() => {})}>Log out</button></aside>
-    <main><header><h1>{section}</h1>{(resource || ['Users', 'Listeners', 'Withdrawals', 'Commission', 'Recordings'].includes(section)) && <button onClick={() => setReload(reload + 1)}>Refresh</button>}</header><div className="content" key={section}>{body}</div></main></div>;
+    <main><header><h1>{section}</h1>{section !== 'KYC verification' && <button onClick={() => setReload(reload + 1)}>Refresh</button>}</header><div className="content" key={section}>{body}</div></main></div>;
 }
 
 createRoot(document.getElementById('root')).render(<App />);

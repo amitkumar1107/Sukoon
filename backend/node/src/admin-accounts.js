@@ -42,7 +42,7 @@ export function addAdminAccountRoutes(router, pool) {
       FROM accounts a LEFT JOIN wallets w ON w.account_id=a.id LEFT JOIN listener_profiles l ON l.account_id=a.id
       WHERE a.id=$1 AND a.role=$2`, [id, roles[directory]]);
     if (!account) throw missing();
-    response.json(account);
+    response.json({ ...account, canCreditWallet: directory === 'users' && request.canCreditWallets === true });
   });
 
   router.get(/^\/(users|listeners)\/([^/]+)\/(wallet|calls|reports|reviews|commission|bank|earnings)$/, async (request, response) => {
@@ -81,5 +81,44 @@ export function addAdminAccountRoutes(router, pool) {
         VALUES ($1,$2,$3,$4,$5)`, [request.adminId, id, account.status, status, reason]);
     });
     response.json({ status });
+  });
+
+  router.post('/users/:id/wallet/credits', async (request, response) => {
+    if (!request.canCreditWallets) {
+      throw new RequestError(403, 'WALLET_CREDIT_PERMISSION_REQUIRED', 'Wallet credit permission is required.');
+    }
+    const { id } = request.params;
+    const { requestId, amountPaise } = request.body ?? {};
+    const reason = typeof request.body?.reason === 'string' ? request.body.reason.trim() : '';
+    if (!uuid.test(id)) throw missing();
+    if (typeof requestId !== 'string' || !uuid.test(requestId) ||
+        !Number.isSafeInteger(amountPaise) || amountPaise <= 0 || !reason || reason.length > 500) {
+      throw new RequestError(400, 'INVALID_WALLET_CREDIT', 'Enter a positive amount, a valid request reference, and a reason.');
+    }
+
+    const result = await inTransaction(pool, async (db) => {
+      const { rows: [account] } = await db.query(`SELECT a.status FROM accounts a
+        JOIN wallets w ON w.account_id = a.id WHERE a.id = $1 AND a.role = 'user' FOR UPDATE OF a`, [id]);
+      if (!account) throw missing();
+      const { rows: [existing] } = await db.query('SELECT * FROM admin_wallet_credits WHERE id = $1', [requestId]);
+      if (existing) {
+        if (existing.account_id !== id.toLowerCase() || existing.admin_id !== request.adminId ||
+            existing.amount_paise !== String(amountPaise) || existing.reason !== reason) {
+          throw new RequestError(409, 'WALLET_CREDIT_REQUEST_CONFLICT', 'This reference was used for a different wallet credit.');
+        }
+      } else {
+        if (account.status !== 'active') throw new RequestError(409, 'ACCOUNT_INACTIVE', 'Only active user wallets can be credited.');
+        const { rowCount } = await db.query(`INSERT INTO admin_wallet_credits (id, account_id, admin_id, amount_paise, reason)
+          VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING`, [requestId, id, request.adminId, amountPaise, reason]);
+        if (!rowCount) throw new RequestError(409, 'WALLET_CREDIT_REQUEST_CONFLICT', 'This reference was used for a different wallet credit.');
+        await db.query(`INSERT INTO wallet_transactions (account_id, kind, amount_paise, reference_id)
+          VALUES ($1, 'admin_credit', $2, $3)`, [id, amountPaise, requestId]);
+        await db.query(`INSERT INTO account_notifications (account_id, kind, message)
+          VALUES ($1, 'payment', 'Sukoon support added funds to your wallet.')`, [id]);
+      }
+      const { rows: [wallet] } = await db.query('SELECT balance_paise AS "balancePaise" FROM wallets WHERE account_id = $1', [id]);
+      return { creditId: requestId, amountPaise, balancePaise: wallet.balancePaise };
+    });
+    response.json(result);
   });
 }

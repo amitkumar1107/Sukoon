@@ -45,6 +45,7 @@ header { display: flex; align-items: center; justify-content: space-between; pad
 .metric strong { font-size: 1.5rem; }
 h2 + p, h3 + p, p + p { margin-top: .55rem; }
 .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+.payments-panel { margin-top: 16px; }
 .directory-filters { align-items: end; }
 .directory-filters label { min-width: 0; }
 .directory-filters input { max-width: 100%; }
@@ -54,6 +55,8 @@ th, td { padding: 12px 10px; border-bottom: 1px solid var(--border); white-space
 th { font-size: .875rem; color: var(--muted); background: #fbfbfa; }
 tbody tr:hover td { background: #fbfbfa; }
 .tag { display: inline-block; background: #e3efec; color: #1d4b45; padding: 5px 9px; border-radius: 30px; text-transform: capitalize; font-size: .875rem; }
+.tag-pending { background: #faeedc; color: #874706; }
+.tag-refunded { background: #e7effb; color: #254c83; }
 .empty { margin: 1rem 0; padding: 1rem; background: #f5f6f4; border-radius: 10px; }
 .error { color: #a32a24; }
 .login { min-height: 100vh; display: grid; place-items: center; padding: 16px; }

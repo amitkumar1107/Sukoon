@@ -55,11 +55,13 @@ test('signup, listener verification, and wallet settlement against PostgreSQL', 
   };
   const sign = (data) => createHmac('sha256', 'gateway-test-secret').update(data).digest('hex');
   let payment;
+  let providerRefund;
   let orders = 0;
   const gateway = {
     keyId: 'rzp_test_fixture',
     order: async (amount, receipt) => ({ id: `order_Test${++orders}`, amount, receipt, currency: 'INR' }),
     payment: async () => payment,
+    refund: async () => providerRefund,
     verifyCheckout: (orderId, paymentId, signature) => validSignature('gateway-test-secret', `${orderId}|${paymentId}`, signature),
     verifyWebhook: (body, signature) => validSignature('gateway-test-secret', body, signature),
   };
@@ -68,7 +70,7 @@ test('signup, listener verification, and wallet settlement against PostgreSQL', 
     saveDraft: (role, fields) => createSignupDraft(pool, role, fields),
     signupFlow: createSignupFlow({ pool, otp, clock: () => now }), accounts: createAccounts({ pool }),
     kyc: createKyc({ pool, storage, key: Buffer.alloc(32, 33) }),
-    admin: createAdminKyc({ pool, storage, key: Buffer.alloc(32, 33), recordingStorage }),
+    admin: createAdminKyc({ pool, storage, key: Buffer.alloc(32, 33), recordingStorage, gateway }),
     adminOrigins: ['https://sukoon-admin.example.com'],
     wallet: createWallet({ pool, gateway }),
     platform: createPlatform(pool),
@@ -263,6 +265,11 @@ test('signup, listener verification, and wallet settlement against PostgreSQL', 
   await call(path + '/control', 404, { action: 'accept' }, userSession);
   await call(path, 401, undefined, admin);
   assert.equal((await call(path + '/control', 200, { action: 'accept' }, agreed)).call.status, 'accepted');
+  await call(path + '/control', 200, { action: 'accept' }, agreed);
+  const acceptedNotices = (await call('/platform/notifications', 200, undefined, userSession))
+    .notifications.filter(({ kind }) => kind === 'call');
+  assert.equal(acceptedNotices.length, 1);
+  await call('/platform/notifications/' + acceptedNotices[0].id, 404, {}, { ...agreed, method: 'PATCH' });
   await call(path + '/signals', 404, { kind: 'offer', payload: { sdp: 'v=0\r\n' } }, agreed);
   await call(path + '/signals', 204, { kind: 'offer', payload: { sdp: 'v=0\r\n' } }, userSession);
   await call(path + '/signals', 204, { kind: 'answer', payload: { sdp: 'v=0\r\n' } }, agreed);
@@ -369,6 +376,13 @@ test('signup, listener verification, and wallet settlement against PostgreSQL', 
   assert.deepEqual(removed, ['fixture-current']);
   assert.equal((await call('/admin/recordings?status=deleted', 200, undefined, admin)).recordings.length, 1);
   await call('/admin/reports', 401, undefined, userSession);
+  assert.equal((await call('/admin/reports?status=resolved&q=' + priority.id, 200, undefined, admin)).reports[0].id, priority.id);
+  assert.deepEqual((await call('/admin/reports?status=priority&q=' + priority.id, 200, undefined, admin)).reports, []);
+  await call('/admin/reviews?status=invalid', 400, undefined, admin);
+  const searchedReviews = await call('/admin/reviews?status=visible&q=Sukoon', 200, undefined, admin);
+  assert.ok(searchedReviews.reviews.some(({ id }) => id === opened.id));
+  assert.equal(searchedReviews.hasMore, false);
+  assert.deepEqual((await call('/admin/reviews?status=hidden&page=2', 200, undefined, admin)).reviews, []);
   assert.equal((await call('/admin/reports/' + priority.id, 200, undefined, admin)).report.priority, true);
   for (const action of ['investigate', 'warn']) {
     await call('/admin/reports/' + report.id, 204, { action, note: 'Demo moderator note.' }, { ...admin, method: 'PATCH' });
@@ -507,6 +521,78 @@ test('signup, listener verification, and wallet settlement against PostgreSQL', 
   await call('/admin/reports/' + report.id, 409, { action: 'resolve', note: 'Already closed.' }, { ...admin, method: 'PATCH' });
   assert.equal((await call('/admin/reports/' + report.id, 200, undefined, admin)).report.status, 'resolved');
   await assert.rejects(pool.query('DELETE FROM safety_audit'), /append-only/);
+  await call('/admin/calls?view=history', 401, undefined, userSession);
+  await call('/admin/calls?view=history&status=unknown', 400, undefined, admin);
+  const history = await call('/admin/calls?view=history&status=completed&q=' + opened.id, 200, undefined, admin);
+  assert.equal(history.hasMore, false);
+  assert.equal(history.calls.length, 1);
+  assert.equal(history.calls[0].id, opened.id);
+  assert.equal(BigInt(history.calls[0].grossPaise), BigInt(history.calls[0].commissionPaise) + BigInt(history.calls[0].listenerPaise));
+  assert.deepEqual((await call('/admin/calls?view=active&q=' + opened.id, 200, undefined, admin)).calls, []);
+  assert.deepEqual((await call('/admin/calls?view=history&page=2', 200, undefined, admin)).calls, []);
+
+  await t.test('provider-verified refund reconciliation is authorized, audited, and idempotent', async () => {
+    const reconcile = '/admin/payments/' + topup.topupId + '/reconcile-refund';
+    const input = { reference: 'rfnd_Fixture1', reason: 'Fictional duplicate payment investigation.' };
+    await call(reconcile, 401, input, userSession);
+    await call(reconcile, 403, input, admin);
+    await pool.query('UPDATE admin_accounts SET can_reconcile_refunds = true WHERE email = $1', [adminCredentials.email]);
+    await call(reconcile, 400, { ...input, reason: '' }, admin);
+    await call('/admin/payments?page=0', 400, undefined, admin);
+    const listed = await call('/admin/payments?status=credited&q=pay_Test', 200, undefined, admin);
+    assert.equal(listed.canReconcile, true);
+    assert.equal(listed.payments[0].id, topup.topupId);
+    providerRefund = { id: input.reference, payment_id: payment.id, currency: 'INR', amount: 100, status: 'processed' };
+    assert.equal((await call(reconcile, 409, input, admin)).code, 'REFUND_PAYMENT_MISMATCH');
+    providerRefund.amount = 5000;
+    providerRefund.status = 'pending';
+    assert.equal((await call(reconcile, 409, input, admin)).code, 'REFUND_NOT_PROCESSED');
+    providerRefund.status = 'processed';
+    assert.equal((await call(reconcile, 409, input, admin)).code, 'REFUND_WALLET_BALANCE');
+    await pool.query("INSERT INTO wallet_transactions (account_id, kind, amount_paise, reference_id) VALUES ($1, 'topup', 5000, $2)",
+      [userSession.user.id, randomUUID()]);
+    const balance = BigInt((await call('/wallet', 200, undefined, userSession)).balancePaise);
+    await Promise.all([call(reconcile, 204, input, admin), call(reconcile, 204, input, admin)]);
+    await call(reconcile, 409, { ...input, reference: 'rfnd_Fixture2' }, admin);
+    const refunded = await call('/admin/payments?status=refunded', 200, undefined, admin);
+    assert.equal(refunded.payments[0].refundReference, input.reference);
+    assert.equal(refunded.summary.refundedPaise, '5000');
+    const wallet = await call('/wallet', 200, undefined, userSession);
+    assert.equal(BigInt(wallet.balancePaise), balance - 5000n);
+    assert.equal(wallet.transactions.filter(({ kind }) => kind === 'refund').length, 1);
+    const audit = await pool.query('SELECT reason FROM wallet_refund_reconciliations WHERE topup_id = $1', [topup.topupId]);
+    assert.deepEqual(audit.rows, [{ reason: input.reason }]);
+    await assert.rejects(pool.query('DELETE FROM wallet_refund_reconciliations'), /append-only/);
+  });
+
+  await t.test('direct admin wallet credit is authorized, audited, and applied once', async () => {
+    const userPath = '/admin/users/' + userSession.user.id;
+    const endpoint = userPath + '/wallet/credits';
+    const credit = { requestId: randomUUID(), amountPaise: 12345, reason: 'Fictional wallet adjustment.' };
+    await call(endpoint, 401, credit, userSession);
+    assert.equal((await call(userPath, 200, undefined, admin)).canCreditWallet, false);
+    await call(endpoint, 403, credit, admin);
+    await pool.query('UPDATE admin_accounts SET can_credit_wallets = true WHERE email = $1', [adminCredentials.email]);
+    assert.equal((await call(userPath, 200, undefined, admin)).canCreditWallet, true);
+    await call(endpoint, 400, { ...credit, amountPaise: 0 }, admin);
+    await call(endpoint, 400, { ...credit, reason: '  ' }, admin);
+    await call('/admin/users/' + agreed.user.id + '/wallet/credits', 404, credit, admin);
+    const before = BigInt((await call('/wallet', 200, undefined, userSession)).balancePaise);
+    const gatewayOrders = orders;
+    const [first, retry] = await Promise.all([call(endpoint, 200, credit, admin), call(endpoint, 200, credit, admin)]);
+    assert.deepEqual(first, retry);
+    assert.equal(BigInt(first.balancePaise), before + 12345n);
+    assert.equal(orders, gatewayOrders);
+    await call(endpoint, 409, { ...credit, amountPaise: 12346 }, admin);
+    const wallet = await call('/wallet', 200, undefined, userSession);
+    const rows = wallet.transactions.filter(({ kind }) => kind === 'admin_credit');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].amountPaise, '12345');
+    const audit = await pool.query(`SELECT c.reason, c.amount_paise, a.email FROM admin_wallet_credits c
+      JOIN admin_accounts a ON a.id = c.admin_id WHERE c.id = $1`, [credit.requestId]);
+    assert.deepEqual(audit.rows, [{ reason: credit.reason, amount_paise: '12345', email: adminCredentials.email }]);
+    await assert.rejects(pool.query('DELETE FROM admin_wallet_credits'), /append-only/);
+  });
 
   await t.test('seeker and listener can sign up without SMS in testing mode', async (t) => {
     const phoneOtpRequired = false;

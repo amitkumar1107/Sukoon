@@ -38,7 +38,7 @@ The server listens on `127.0.0.1:8001` by default. `POST /auth/signup/user/step1
 
 The API returns a draft ID, expiry timestamp, and `phoneOtpRequired` on success, field errors on validation failure, and HTTP 409 for contact details already registered in the selected role. The ID is a private credential for that signup. Listener signup updates the profile with `PATCH /auth/signup/listener/step2`. When `phoneOtpRequired` is true, use `POST /auth/otp/send`, `/auth/otp/resend`, and `/auth/otp/verify` with `draftId` and, on verification, a six-digit `code` string.
 
-For signup testing on Render, set `SUKOON_REQUIRE_SIGNUP_OTP=false`. The app goes from signup details to password setup, and these accounts log in by email. Set the flag back to `true` when SMS verification is ready. The backend requires OTP by default.
+For signup testing on Render, set `SUKOON_REQUIRE_SIGNUP_OTP=false`. On **Phone verification (optional)**, tap **Skip** to continue to password setup. Accounts created without SMS verification log in by email. Set the flag back to `true` when SMS verification is required. The backend requires OTP by default.
 
 Seekers complete signup at `POST /auth/signup/user/complete`. Listeners use `POST /auth/signup/listener/password`, read the current rate at `GET /auth/signup/listener/commission`, and complete signup at `POST /auth/signup/listener/agree-commission`. Password requests take `draftId`, `password`, and `confirmPassword`. The commission request takes `draftId`, `accepted`, and `commissionRateBps`. `POST /auth/login` takes `identifier`, `password`, and optional `role`. Account creation and login return a session token for `GET /auth/me` and `POST /auth/logout`.
 
@@ -70,6 +70,8 @@ To open the new signup and login flow against the Node API from an Android emula
 flutter run --dart-define=SUKOON_API_URL=http://10.0.2.2:8001
 ```
 
+Pass an explicitly empty `SUKOON_API_URL` to run the legacy local demo. Use the API-backed path for signup, payment, recording, and release verification.
+
 Without the flag, Flutter opens the Django prototype. The new flow includes listener identity and bank verification from the authenticated account screen. Release builds of the new flow require an HTTPS API URL.
 
 ### Listener verification API
@@ -86,11 +88,25 @@ Under **Platform settings**, an administrator can preview and save an applicatio
 
 ### Wallet API
 
+#### Admin wallet credits
+
+After applying migration `025_admin_wallet_credits.sql`, authorized admins can open **Users → Wallet → Add money**, type an amount in rupees, enter a reason, and confirm. The server records the credit directly in the wallet ledger and writes an append-only record with the administrator, amount, and reason. The user's wallet history displays **Admin credit**.
+
+The `admin_accounts.can_credit_wallets` permission defaults to false. The release owner can grant it to a designated finance admin. For a new designated account, pass `SUKOON_ADMIN_CAN_CREDIT_WALLETS=true` only to the secure admin bootstrap command.
+
+#### Refund reconciliation
+
+Apply migration `023_wallet_refund_reconciliation.sql` before deploying this API version. Finance operators with the database permission `admin_accounts.can_reconcile_refunds` can use **Payments → Reconcile refund**. For a new designated finance admin, pass `SUKOON_ADMIN_CAN_RECONCILE_REFUNDS=true` only to the secure admin bootstrap command. The permission defaults to false for existing and new accounts.
+
+The operator enters the refund reference and reason for a full refund already processed in Razorpay. The API fetches the reference from Razorpay for the original payment and verifies currency, amount and status. It checks wallet funds and active calls, records the operation in an append-only audit, debits the wallet once and notifies the seeker. Partial refunds and refunds with unavailable wallet funds require finance review. Run staging validation with Razorpay test credentials and fictional transactions. The API only reads the refund from Razorpay. [Razorpay refund verification API](https://razorpay.com/docs/api/refunds/fetch-specific-refund-payment/)
+
 An active seeker can read their balance and recent transactions at `GET /wallet`. `POST /wallet/topup/initiate` takes `requestId` (a UUID reused for a retry), `amountPaise` (at least 5000), and `method` (`upi`, `card`, or `netbanking`). `POST /wallet/topup/confirm` takes `topupId`, `paymentId`, and the checkout `signature`. The signed `payment.captured` webhook at `POST /wallet/webhooks/razorpay` can also settle a top-up. Both paths credit the same payment only once.
 
 For gateway testing, configure test-mode `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and `RAZORPAY_WEBHOOK_SECRET` on the backend. The mobile wallet opens Razorpay Checkout and lets a seeker check a pending payment without starting another checkout. The PostgreSQL and Flutter tests use simulated payments. Native checkout and live gateway verification are pending. [Razorpay Flutter package](https://pub.dev/packages/razorpay_flutter)
 
 ### Voice calls
+
+Apply migration `024_call_notifications.sql` before deploying this API version. Accepted and ended calls create durable in-app notifications. Both app roles can read their own inbox and mark individual entries as read. Push delivery remains pending provider configuration and integration.
 
 Set `ENABLE_VOICE_CALLS=true` and run migrations before starting the Express API. WebRTC media flows between the devices or through TURN. The authenticated API handles call requests, signaling, and call history. Billing starts when both apps report connected media and is settled once in the wallet ledger when a call ends. Calls use whole started minutes, subject to the available wallet balance. The listener’s earnings are stored on the call record.
 

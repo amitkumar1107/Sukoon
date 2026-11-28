@@ -5,9 +5,10 @@ import 'package:sukoon_flutter/prd_auth_api.dart';
 import 'package:sukoon_flutter/prd_auth_page.dart';
 
 class _AuthApi extends PrdAuthApi {
-  _AuthApi() : super('http://127.0.0.1');
+  _AuthApi({this.phoneOtpRequired = false}) : super('http://127.0.0.1');
 
   final calls = <String>[];
+  final bool phoneOtpRequired;
 
   @override
   Future<Map<String, dynamic>> request(
@@ -18,7 +19,10 @@ class _AuthApi extends PrdAuthApi {
   }) async {
     calls.add('$method $path');
     if (path == 'signup/user/step1') {
-      return {'draftId': 'test-draft', 'phoneOtpRequired': false};
+      return {'draftId': 'test-draft', 'phoneOtpRequired': phoneOtpRequired};
+    }
+    if (path == 'otp/send') {
+      throw const AuthApiError('SMS verification is temporarily unavailable.');
     }
     if (path == 'login') {
       if (body?['role'] == null) {
@@ -38,6 +42,24 @@ class _AuthApi extends PrdAuthApi {
     }
     if (path == '/platform/dashboard') return {'status': 'inactive'};
     if (path == '/calls/current') return {'enabled': false, 'call': null};
+    if (path == '/platform/notifications') {
+      return {
+        'notifications': [
+          {
+            'id': 'notification-fixture',
+            'kind': 'verification',
+            'message': 'Your verification status changed.',
+            'createdAt': '2026-09-12T10:20:00Z',
+            'read': false,
+          },
+        ],
+      };
+    }
+    if (path == '/platform/notifications/notification-fixture') {
+      expect(method, 'PATCH');
+      return {};
+    }
+    if (path == '/kyc/status') return {};
     expect(path, 'logout');
     expect(token, 'example-session');
     return {};
@@ -116,36 +138,87 @@ void main() {
     expect(api.calls, isEmpty);
   });
 
-  testWidgets('seeker continues from signup details to password without SMS',
+  testWidgets('API-backed notification can be opened on a small screen',
       (tester) async {
-    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.physicalSize = const Size(392, 780);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final api = _AuthApi();
     await tester.pumpWidget(MaterialApp(home: PrdAuthPage(api: api)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Sign up'));
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Log in'));
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('a Seeker'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(0), 'Fictional Tester');
-    await tester.enterText(find.byType(TextField).at(1), 'seeker@example.com');
-    await tester.enterText(find.byType(TextField).at(2), '9876543249');
-    await tester.tap(find.text('Date of birth'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('OK'));
+    await tester.enterText(
+        find.byType(TextField).at(0), 'listener@example.com');
+    await tester.enterText(find.byType(TextField).at(1), 'test-password-123');
+    await tester.pump();
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Log in'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Other').last);
+    await tester.tap(find.text('Listener').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Continue'));
+    await tester.tap(find.widgetWithText(ElevatedButton, 'Log in'));
     await tester.pumpAndSettle();
-    expect(find.text('Set your password'), findsOneWidget);
-    expect(find.text('Verify your phone'), findsNothing);
-    expect(api.calls, ['POST signup/user/step1']);
+    await tester.tap(find.byTooltip('Notifications'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Unread'), findsOneWidget);
+    await tester.tap(find.text('Your verification status changed.'));
+    await tester.pumpAndSettle();
+    expect(
+        api.calls,
+        containsAllInOrder([
+          'GET /platform/notifications',
+          'PATCH /platform/notifications/notification-fixture',
+          'GET /kyc/status',
+        ]));
+    expect(tester.takeException(), isNull);
   });
+
+  for (final phoneOtpRequired in [false, true]) {
+    testWidgets(
+        'seeker signup shows the server policy (OTP required: $phoneOtpRequired)',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final api = _AuthApi(phoneOtpRequired: phoneOtpRequired);
+      await tester.pumpWidget(MaterialApp(home: PrdAuthPage(api: api)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign up'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('a Seeker'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), 'Fictional Tester');
+      await tester.enterText(
+          find.byType(TextField).at(1), 'seeker@example.com');
+      await tester.enterText(find.byType(TextField).at(2), '9876543249');
+      await tester.tap(find.text('Date of birth'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Other').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+      if (phoneOtpRequired) {
+        expect(find.text('Verify your phone'), findsOneWidget);
+        expect(find.text('Skip'), findsNothing);
+        expect(api.calls, ['POST signup/user/step1', 'POST otp/send']);
+        return;
+      }
+      expect(find.text('Phone verification (optional)'), findsOneWidget);
+      expect(find.text('Send code'), findsNothing);
+      await tester.tap(find.text('Skip'));
+      await tester.pumpAndSettle();
+      expect(find.text('Set your password'), findsOneWidget);
+      expect(api.calls, ['POST signup/user/step1']);
+    });
+  }
 
   testWidgets(
       'API welcome and role selection fit a small phone with large text',
