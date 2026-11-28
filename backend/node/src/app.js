@@ -3,7 +3,7 @@ import { validateSignup } from './signup.js';
 import { RequestError } from './signup-flow.js';
 
 export function createApp({ saveDraft, signupFlow, accounts, kyc, admin, wallet, platform, calls, safety, withdrawals,
-  readiness, adminOrigins = [], now = () => new Date() }) {
+  readiness, adminOrigins = [], phoneOtpRequired = true, now = () => new Date() }) {
   const app = express();
   app.disable('x-powered-by');
   const noStore = (_request, response, next) => {
@@ -24,7 +24,7 @@ export function createApp({ saveDraft, signupFlow, accounts, kyc, admin, wallet,
     if (draft.phone_taken) errors.phone = 'This phone number is already registered for this role.';
     if (Object.keys(errors).length) return response.status(409).json({ errors });
 
-    return response.status(201).json({ draftId: draft.id, expiresAt: draft.expires_at });
+    return response.status(201).json({ draftId: draft.id, expiresAt: draft.expires_at, phoneOtpRequired });
   });
 
   if (signupFlow) app.use('/auth', signupFlow);

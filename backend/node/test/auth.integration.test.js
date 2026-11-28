@@ -94,9 +94,9 @@ test('signup, listener verification, and wallet settlement against PostgreSQL', 
   const unauthenticated = await fetch(`http://127.0.0.1:${server.address().port}/admin/overview`, { headers: { Origin: adminOrigin } });
   assert.equal(unauthenticated.status, 401);
   assert.equal(unauthenticated.headers.get('access-control-allow-origin'), adminOrigin);
-  async function call(path, status, body, { token, method = body ? 'POST' : 'GET', headers = {} } = {}) {
+  async function call(path, status, body, { token, method = body ? 'POST' : 'GET', headers = {}, target = server } = {}) {
     const root = ['/kyc/', '/admin/', '/wallet', '/platform/', '/calls', '/safety/', '/withdrawals'].some((prefix) => path.startsWith(prefix)) ? '' : '/auth';
-    const response = await fetch(`http://127.0.0.1:${server.address().port}${root}${path}`, {
+    const response = await fetch(`http://127.0.0.1:${target.address().port}${root}${path}`, {
       method,
       headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
@@ -107,6 +107,7 @@ test('signup, listener verification, and wallet settlement against PostgreSQL', 
   }
 
   const seeker = await call('/signup/user/step1', 201, profile);
+  assert.equal(seeker.phoneOtpRequired, true);
   const listener = await call('/signup/listener/step1', 201, { ...profile, photo });
   await call('/signup/user/complete', 409, { draftId: seeker.draftId, ...password });
   await call('/otp/send', 409, { draftId: listener.draftId });
@@ -506,4 +507,46 @@ test('signup, listener verification, and wallet settlement against PostgreSQL', 
   await call('/admin/reports/' + report.id, 409, { action: 'resolve', note: 'Already closed.' }, { ...admin, method: 'PATCH' });
   assert.equal((await call('/admin/reports/' + report.id, 200, undefined, admin)).report.status, 'resolved');
   await assert.rejects(pool.query('DELETE FROM safety_audit'), /append-only/);
+
+  await t.test('seeker and listener can sign up without SMS in testing mode', async (t) => {
+    const phoneOtpRequired = false;
+    const directApp = createApp({
+      phoneOtpRequired,
+      saveDraft: (role, fields) => createSignupDraft(pool, role, fields),
+      signupFlow: createSignupFlow({ pool, otp, phoneOtpRequired }),
+      accounts: createAccounts({ pool, phoneOtpRequired }),
+    });
+    const target = await new Promise((resolve, reject) => {
+      const httpServer = directApp.listen(0, '127.0.0.1', () => resolve(httpServer));
+      httpServer.once('error', reject);
+    });
+    t.after(() => new Promise((resolve) => target.close(resolve)));
+    const direct = (path, status, body, options) => call(path, status, body, { ...options, target });
+    const details = { ...profile, email: 'direct-signup@example.com', phone: '+919876543249' };
+    const underage = new Date();
+    underage.setUTCFullYear(underage.getUTCFullYear() - 16);
+    const rejected = await direct('/signup/user/step1', 400, { ...details, dateOfBirth: underage.toISOString().slice(0, 10) });
+    assert.ok(rejected.errors.dateOfBirth);
+    const draft = await direct('/signup/user/step1', 201, details);
+    assert.equal(draft.phoneOtpRequired, false);
+    const seeker = await direct('/signup/user/complete', 201, { draftId: draft.draftId, ...password });
+    assert.equal(seeker.user.status, 'active');
+    const login = await direct('/login', 200, { identifier: details.email, password: password.password });
+    assert.equal(login.user.id, seeker.user.id);
+    await direct('/login', 401, { identifier: details.phone, password: password.password });
+
+    const listenerDraft = await direct('/signup/listener/step1', 201, { ...details, photo });
+    const draftId = listenerDraft.draftId;
+    assert.equal((await direct('/signup/listener/password', 409, { draftId, ...password })).code,
+      'LISTENER_PROFILE_REQUIRED');
+    await direct('/signup/listener/step2', 204, { draftId, ...listenerProfile }, { method: 'PATCH' });
+    await direct('/signup/listener/password', 204, { draftId, ...password });
+    const { commissionRateBps } = await direct('/signup/listener/commission', 200);
+    const listener = await direct('/signup/listener/agree-commission', 201, { draftId, accepted: true, commissionRateBps });
+    assert.equal(listener.user.status, 'inactive');
+    const { rows } = await pool.query('SELECT phone_verified_at FROM accounts WHERE email = $1', [details.email]);
+    assert.deepEqual(rows.map((row) => row.phone_verified_at), [null, null]);
+    const response = await fetch(`http://127.0.0.1:${target.address().port}/auth/otp/send`, { method: 'POST' });
+    assert.equal(response.status, 404);
+  });
 });

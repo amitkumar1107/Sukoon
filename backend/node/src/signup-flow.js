@@ -85,7 +85,7 @@ function validateListenerProfile(body, priceCeiling) {
   return { languages, about, topics, pricePerMinute };
 }
 
-export function createSignupFlow({ pool, otp, priceCeiling = 50, clock = Date.now }) {
+export function createSignupFlow({ pool, otp, phoneOtpRequired = true, priceCeiling = 50, clock = Date.now }) {
   const router = Router();
   router.patch('/signup/listener/step2', async (request, response) => {
     const body = request.body ?? {};
@@ -98,6 +98,8 @@ export function createSignupFlow({ pool, otp, priceCeiling = 50, clock = Date.no
     });
     response.sendStatus(204);
   });
+
+  if (!phoneOtpRequired) return router;
 
   async function sendCode(id, resend) {
     return inTransaction(pool, async (db) => {

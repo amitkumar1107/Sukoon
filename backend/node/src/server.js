@@ -32,6 +32,7 @@ const adminOrigins = urls(process.env.ADMIN_WEB_ORIGINS).map((value) => {
   return url.origin;
 });
 const otp = createSupabaseOtp({ url: process.env.SUPABASE_URL, key: process.env.SUPABASE_PUBLISHABLE_KEY });
+const phoneOtpRequired = process.env.SUKOON_REQUIRE_SIGNUP_OTP !== 'false';
 const priceCeiling = Number(process.env.LISTENER_PRICE_CEILING ?? '50');
 if (!Number.isSafeInteger(priceCeiling) || priceCeiling < 5 || priceCeiling > 21474836) {
   throw new Error('LISTENER_PRICE_CEILING must be a supported whole-rupee amount of at least 5.');
@@ -48,8 +49,9 @@ const recordingStorage = neonStorage
   }) : undefined;
 const app = createApp({
   saveDraft: (role, profile) => createSignupDraft(pool, role, profile),
-  signupFlow: createSignupFlow({ pool, otp, priceCeiling }),
-  accounts: createAccounts({ pool }),
+  phoneOtpRequired,
+  signupFlow: createSignupFlow({ pool, otp, phoneOtpRequired, priceCeiling }),
+  accounts: createAccounts({ pool, phoneOtpRequired }),
   kyc: createKyc({ pool, storage, key: bankKey }),
   admin: createAdminKyc({ pool, storage, key: bankKey, priceCeiling, recordingStorage }),
   adminOrigins,

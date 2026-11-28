@@ -30,5 +30,7 @@ services:
         sync: false
       - key: SUPABASE_PUBLISHABLE_KEY
         sync: false
+      - key: SUKOON_REQUIRE_SIGNUP_OTP
+        value: "false"
       - key: ENABLE_VOICE_CALLS
         value: "false"

@@ -22,10 +22,6 @@ function passwordFields(body) {
   return password;
 }
 
-function requireVerifiedPhone(draft) {
-  if (!draft.phone_verified_at) throw new RequestError(409, 'PHONE_NOT_VERIFIED', 'Verify your phone number first.');
-}
-
 async function defaultCommission(db) {
   const { rows: [rule] } = await db.query(`SELECT rate_bps FROM commission_rules
     WHERE listener_id IS NULL AND effective_from <= now() ORDER BY effective_from DESC, id DESC LIMIT 1`);
@@ -104,8 +100,17 @@ export async function recordLoginAttempt(pool, ip, identifier, scope = 'mobile')
   if (wait) throw new RequestError(429, 'LOGIN_RATE_LIMITED', 'Too many login attempts. Try again later.', { retryAfter: wait });
 }
 
-export function createAccounts({ pool }) {
+export function createAccounts({ pool, phoneOtpRequired = true }) {
   const router = Router();
+
+  function requireSignupDetails(draft) {
+    if (phoneOtpRequired && !draft.phone_verified_at) {
+      throw new RequestError(409, 'PHONE_NOT_VERIFIED', 'Verify your phone number first.');
+    }
+    if (draft.role === 'listener' && !draft.listener_profile) {
+      throw new RequestError(409, 'LISTENER_PROFILE_REQUIRED', 'Complete your listener profile first.');
+    }
+  }
 
   router.post('/signup/user/complete', async (request, response) => {
     const body = request.body ?? {};
@@ -113,7 +118,7 @@ export function createAccounts({ pool }) {
     const password = passwordFields(body);
     const session = await inTransaction(pool, async (db) => {
       const draft = await lockDraft(db, id, 'user');
-      requireVerifiedPhone(draft);
+      requireSignupDetails(draft);
       return completeSignup(db, draft, await hashPassword(password));
     });
     response.status(201).json(session);
@@ -125,7 +130,7 @@ export function createAccounts({ pool }) {
     const password = passwordFields(body);
     await inTransaction(pool, async (db) => {
       const draft = await lockDraft(db, id, 'listener');
-      requireVerifiedPhone(draft);
+      requireSignupDetails(draft);
       await db.query('UPDATE signup_drafts SET password_hash = $1 WHERE id = $2', [await hashPassword(password), id]);
     });
     response.sendStatus(204);
@@ -143,7 +148,7 @@ export function createAccounts({ pool }) {
     }
     const session = await inTransaction(pool, async (db) => {
       const draft = await lockDraft(db, id, 'listener');
-      requireVerifiedPhone(draft);
+      requireSignupDetails(draft);
       if (!draft.password_hash) throw new RequestError(409, 'PASSWORD_REQUIRED', 'Set your password first.');
       const current = await defaultCommission(db);
       if (current !== body.commissionRateBps) {
@@ -164,7 +169,8 @@ export function createAccounts({ pool }) {
     }
     await recordLoginAttempt(pool, request.ip, identifier);
     const { rows } = await pool.query(`SELECT ${ACCOUNT_COLUMNS}, password_hash FROM accounts
-      WHERE (email = $1 OR phone = $1) AND ($2::text IS NULL OR role = $2)`, [identifier, role ?? null]);
+      WHERE (email = $1 OR (phone = $1 AND phone_verified_at IS NOT NULL))
+        AND ($2::text IS NULL OR role = $2)`, [identifier, role ?? null]);
     const candidates = rows.length ? rows : [{ password_hash: null }];
     const matches = await Promise.all(candidates.map(async (account) => {
       const validPassword = await passwordMatches(password, account.password_hash);

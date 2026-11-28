@@ -17,6 +17,9 @@ class _AuthApi extends PrdAuthApi {
     String? token,
   }) async {
     calls.add('$method $path');
+    if (path == 'signup/user/step1') {
+      return {'draftId': 'test-draft', 'phoneOtpRequired': false};
+    }
     if (path == 'login') {
       if (body?['role'] == null) {
         throw const AuthApiError('Choose your account role.',
@@ -111,6 +114,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Add a profile photo to continue.'), findsOneWidget);
     expect(api.calls, isEmpty);
+  });
+
+  testWidgets('seeker continues from signup details to password without SMS',
+      (tester) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = _AuthApi();
+    await tester.pumpWidget(MaterialApp(home: PrdAuthPage(api: api)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sign up'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('a Seeker'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'Fictional Tester');
+    await tester.enterText(find.byType(TextField).at(1), 'seeker@example.com');
+    await tester.enterText(find.byType(TextField).at(2), '9876543249');
+    await tester.tap(find.text('Date of birth'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Other').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Set your password'), findsOneWidget);
+    expect(find.text('Verify your phone'), findsNothing);
+    expect(api.calls, ['POST signup/user/step1']);
   });
 
   testWidgets(

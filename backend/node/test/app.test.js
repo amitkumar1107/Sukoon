@@ -42,11 +42,11 @@ function post(role, body) {
   });
 }
 
-test('step one saves a normalized draft and returns only the draft reference', async () => {
+test('step one saves a normalized draft and reports the default OTP policy', async () => {
   const response = await post('user', input);
   assert.equal(response.status, 201);
   assert.equal(response.headers['cache-control'], 'no-store');
-  assert.deepEqual(JSON.parse(response.text), { draftId: draft.id, expiresAt: draft.expires_at });
+  assert.deepEqual(JSON.parse(response.text), { draftId: draft.id, expiresAt: draft.expires_at, phoneOtpRequired: true });
   assert.equal(saved.at(-1).role, 'user');
   assert.equal(saved.at(-1).profile.email, 'demo@example.com');
 });

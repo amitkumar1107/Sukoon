@@ -90,6 +90,7 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
   int _commissionRate = 0;
   String? _loginRole;
   String? _draftId;
+  bool _phoneOtpRequired = true;
   String? _gender;
   String? _token;
   String? _error;
@@ -305,10 +306,11 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
             });
         if (!mounted) return;
         _draftId = result['draftId'] as String;
+        _phoneOtpRequired = result['phoneOtpRequired'] != false;
         _codeSent = false;
         _retryAt = null;
         _otp.clear();
-        setState(() => _show(_listener ? _Step.profile : _Step.otp));
+        setState(() => _show(_listener ? _Step.profile : _postDetailsStep));
         if (_listener) {
           try {
             final policy =
@@ -319,7 +321,7 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
           } on AuthApiError {
             // A listener can enter their own price if the suggestion is unavailable.
           }
-        } else {
+        } else if (_phoneOtpRequired) {
           await _sendCode();
         }
       });
@@ -333,9 +335,11 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
           'pricePerMinute': int.tryParse(_price.text.trim()),
         });
         if (!mounted) return;
-        setState(() => _show(_Step.otp));
-        await _sendCode();
+        setState(() => _show(_postDetailsStep));
+        if (_phoneOtpRequired) await _sendCode();
       });
+
+  _Step get _postDetailsStep => _phoneOtpRequired ? _Step.otp : _Step.password;
 
   int get _wait =>
       (_retryAt?.difference(DateTime.now()).inMilliseconds ?? 0)
@@ -508,7 +512,8 @@ class _PrdAuthPageState extends State<PrdAuthPage> {
         _Step.personal => _Step.role,
         _Step.profile => _Step.personal,
         _Step.otp => _listener ? _Step.profile : _Step.personal,
-        _Step.password => _Step.otp,
+        _Step.password when _phoneOtpRequired => _Step.otp,
+        _Step.password => _listener ? _Step.profile : _Step.personal,
         _Step.commission => _Step.password,
         _ => null,
       };
