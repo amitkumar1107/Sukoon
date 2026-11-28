@@ -13,13 +13,14 @@ def releaseSigningConfigured = [releaseKeystore, releaseStorePassword, releaseAl
 android {
     namespace 'com.example.sukoon_flutter'
     compileSdkVersion flutter.compileSdkVersion
+    ndkVersion flutter.ndkVersion
 
     defaultConfig {
         applicationId(System.getenv('SUKOON_ANDROID_APPLICATION_ID') ?: 'com.example.sukoon_flutter')
         minSdkVersion flutter.minSdkVersion
         targetSdkVersion flutter.targetSdkVersion
-        versionCode 1
-        versionName '1.0'
+        versionCode flutter.versionCode
+        versionName flutter.versionName
     }
 
     signingConfigs {

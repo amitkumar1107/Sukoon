@@ -5,13 +5,12 @@ allprojects {
     }
 }
 
-buildscript {
-    repositories {
-        google()
-        mavenCentral()
-    }
-    dependencies {
-        classpath 'com.android.tools.build:gradle:8.5.2'
-        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:1.9.24'
-    }
+def flutterBuildDir = rootProject.layout.buildDirectory.dir('../../build').get()
+rootProject.layout.buildDirectory.set(flutterBuildDir)
+subprojects {
+    layout.buildDirectory.set(flutterBuildDir.dir(project.name))
+    evaluationDependsOn(':app')
+}
+tasks.register('clean', Delete) {
+    delete(rootProject.layout.buildDirectory)
 }
